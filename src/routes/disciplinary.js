@@ -537,7 +537,7 @@ router.post('/:id/attachments', requireAuth, requireHRorIT, upload.array('files'
   }
 });
 
-router.get('/:id/attachments/:attachmentId', async (req, res) => {
+router.get('/:id/attachments/:attachmentId', requireAuth, requireHRorIT, async (req, res) => {
   const id = parseInt(req.params.id);
   const attachmentId = parseInt(req.params.attachmentId);
 
@@ -553,7 +553,7 @@ router.get('/:id/attachments/:attachmentId', async (req, res) => {
     }
 
     res.setHeader('Content-Type', att.mimeType);
-    res.setHeader('Content-Disposition', 'inline; filename="' + att.originalName + '"');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + att.originalName + '"');
     fs.createReadStream(filePath).pipe(res);
   } catch (e) {
     res.status(500).json({ error: e.message });

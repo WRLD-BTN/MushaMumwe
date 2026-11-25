@@ -1,0 +1,13 @@
+MushaMumwe snapshot — 20261120-124902
+
+Parts:
+  -prisma.txt                    27 files
+  -src.txt                       28 files
+  -public.txt                    41 files
+  -root.txt                      10 files
+
+Sizes:
+
+Excluded (by design):
+  node_modules/  .git/  .backup-*  backups_*  logs/  public/uploads/
+  prisma/dev.db*  *.log  *.pdf|jpg|png  package-lock.json  .env

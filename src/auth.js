@@ -39,6 +39,10 @@ function requireRole(allowedRoles) {
   };
 }
 
+/**
+ * requireDepartment(['Nurses', 'IT']) — 403 unless user dept matches.
+ * Super Admins always pass. Prefer this over inline requireX helpers.
+ */
 function requireDepartment(allowedDepartments) {
   const allowed = allowedDepartments.map(normDept);
   return (req, res, next) => {

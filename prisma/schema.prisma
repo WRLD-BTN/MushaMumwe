@@ -328,12 +328,25 @@ model AuditLog {
   ipAddress    String?
   userAgent    String?
   deviceTag    String?
+  requestId    String?
+  method       String?
+  path         String?
+  httpStatus   Int?
+  success      Boolean?
+  durationMs   Int?
+  body         String?
+  query        String?
+  prevHash     String?
+  rowHash      String?
 
   @@index([timestamp])
   @@index([username])
   @@index([entity])
   @@index([action])
   @@index([department])
+  @@index([requestId])
+  @@index([success])
+  @@index([method])
 }
 
 model CashFlow {

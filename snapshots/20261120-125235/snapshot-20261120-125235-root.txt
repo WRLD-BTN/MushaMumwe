@@ -1,0 +1,562 @@
+================================================================
+ MushaMumwe — root snapshot
+ Generated: 20261120-125235
+ Host:      world  User: wrld
+ Root:      /home/wrld/Desktop/PROJECTS/MushaMumwe
+ Files:     10
+================================================================
+
+### FILES ###
+  .env.example
+  .gitignore
+  check-speed.sh
+  config/hospitals.example.json
+  ecosystem.config.js
+  package.json
+  project-tree.txt
+  setup.sh
+  sql/trigger.sql
+  verify-audit-safe.sh
+
+### CONTENTS ###
+
+================================================================
+ FILE: .env.example
+ SIZE: 366 bytes
+================================================================
+    # Database connection string
+    DATABASE_URL="file:./dev.db"
+    
+    # Local port for the dashboard server
+    PORT=4000
+    
+    # Secret for signing JWT session tokens (generate a long random string)
+    JWT_SECRET="change_this_to_a_long_random_string"
+    
+    # Super Admin credentials (bypass department login, full system access)
+    SUPER_ADMIN_USERNAME=Admin
+    SUPER_ADMIN_PASSWORD=hashed password
+
+================================================================
+ FILE: .gitignore
+ SIZE: 583 bytes
+================================================================
+    # Secrets
+    .env
+    
+    # Dependencies
+    node_modules/
+    
+    # Database
+    prisma/dev.db
+    prisma/*.db-journal
+    prisma/*.db-shm
+    prisma/*.db-wal
+    
+    # Uploads
+    public/uploads/
+    
+    # Backups
+    backups_*/
+    
+    # Logs
+    *.log
+    npm-debug.log*
+    
+    # OS
+    .DS_Store
+    Thumbs.db
+    
+    # IDE
+    .vscode/
+    .idea/
+    
+    # Stray files from misdirected commands
+    main
+    mushamumwe@1.0.0
+    node
+    logs/
+    sqlite-backup.json
+    
+    # Backups from fix sessions
+    .backup-*/
+    prisma/dev.db.bak-*
+    
+    # PM2 logs
+    logs/*.log
+    
+    # SQLite journal/WAL
+    prisma/*.db-journal
+    prisma/*.db-wal
+    prisma/*.db-shm
+    
+    # Local verification scripts (dev-only, not part of the app)
+    verify-audit-safe.sh
+
+================================================================
+ FILE: check-speed.sh
+ SIZE: 1548 bytes
+================================================================
+    #!/usr/bin/env bash
+    BASE="${1:-http://localhost:4000}"
+    TOKEN="${TOKEN:-}"
+    
+    AUTH=()
+    [ -n "$TOKEN" ] && AUTH=(-H "Authorization: Bearer $TOKEN")
+    
+    PATHS=(
+      "/api/dashboard/morning-brief"
+      "/api/dashboard/distribution"
+      "/api/dashboard/stats?period=today"
+      "/api/dashboard/clinical-outcomes?period=today"
+      "/api/dashboard/alerts"
+      "/api/dashboard/departments"
+      "/api/dashboard/activity"
+      "/api/dashboard/finance?period=today"
+      "/api/dashboard/breakdown?type=movements-list&period=today"
+      "/api/dashboard/breakdown?type=headcount-by-dept"
+      "/api/dashboard/breakdown?type=disciplinary-list&period=today"
+      "/api/projects/summary-public"
+    )
+    
+    echo "== One by one (seconds, status, path) =="
+    for p in "${PATHS[@]}"; do
+      curl -s -o /dev/null "${AUTH[@]}" -w "%{time_total}s  %{http_code}  $p\n" "$BASE$p"
+    done
+    
+    echo
+    echo "== All at once, like a real page refresh =="
+    START=$(date +%s.%N)
+    for p in "${PATHS[@]}"; do
+      curl -s -o /dev/null "${AUTH[@]}" "$BASE$p" &
+    done
+    wait
+    END=$(date +%s.%N)
+    echo "Total: $(echo "$END - $START" | bc 2>/dev/null || echo "$END $START") s"
+    
+    echo
+    echo "== Database =="
+    ls -lh prisma/dev.db* 2>/dev/null || echo "prisma/dev.db not found"
+    if command -v sqlite3 >/dev/null 2>&1 && [ -f prisma/dev.db ]; then
+      echo "journal mode: $(sqlite3 prisma/dev.db 'PRAGMA journal_mode;')"
+      echo "audit rows by action:"
+      sqlite3 prisma/dev.db "SELECT action, COUNT(*) FROM AuditLog GROUP BY action;" 2>/dev/null || echo "  (could not read AuditLog)"
+    else
+      echo "sqlite3 not installed, skipping journal mode and audit counts"
+    fi
+
+================================================================
+ FILE: config/hospitals.example.json
+ SIZE: 878 bytes
+================================================================
+    [
+      {
+        "id": "sally-mugabe",
+        "name": "Sally Mugabe Central Hospital",
+        "mode": "native",
+        "databaseUrl": "postgresql://dashboard_user:password@192.168.1.50:5432/hospital_records?schema=public",
+        "notifyChannel": "patient_updates_sallymugabe"
+      },
+      {
+        "id": "example-generic",
+        "name": "Example Hospital (existing schema, not MushaMumwe's)",
+        "mode": "generic",
+        "databaseUrl": "postgresql://dashboard_user:password@10.0.0.20:5432/theirdb?schema=public",
+        "notifyChannel": "patient_updates_example",
+        "mapping": {
+          "table": "tblpatients",
+          "idColumn": "patient_id",
+          "statusColumn": "current_state",
+          "wardColumn": "ward_code",
+          "updatedAtColumn": "last_modified",
+          "statusValues": {
+            "admitted": "ADM",
+            "treatment": "TRT",
+            "discharged": "DIS",
+            "deceased": "DEC"
+          }
+        }
+      }
+    ]
+
+================================================================
+ FILE: ecosystem.config.js
+ SIZE: 472 bytes
+================================================================
+    module.exports = {
+      apps: [{
+        name: 'mushamumwe',
+        script: 'src/index.js',
+        cwd: '/home/wrld/Desktop/PROJECTS/MushaMumwe',
+        instances: 1,
+        exec_mode: 'fork',
+        autorestart: true,
+        watch: false,
+        max_memory_restart: '500M',
+        env: {
+          NODE_ENV: 'production',
+          PORT: 4000,
+        },
+        error_file: './logs/error.log',
+        out_file: './logs/out.log',
+        log_date_format: 'YYYY-MM-DD HH:mm:ss',
+        merge_logs: true,
+        time: true,
+      }],
+    };
+
+================================================================
+ FILE: package.json
+ SIZE: 659 bytes
+================================================================
+    {
+      "name": "mushamumwe",
+      "version": "1.0.0",
+      "description": "MushaMumwe — real-time ward status dashboard on PostgreSQL + LAN",
+      "main": "src/index.js",
+      "type": "commonjs",
+      "scripts": {
+        "dev": "node src/index.js",
+        "prisma:pull": "prisma db pull",
+        "prisma:generate": "prisma generate",
+        "seed": "node prisma/seed.js"
+      },
+      "dependencies": {
+        "@prisma/client": "^5.18.0",
+        "bcryptjs": "^2.4.3",
+        "cors": "^2.8.5",
+        "dotenv": "^16.4.5",
+        "express": "^4.19.2",
+        "jsonwebtoken": "^9.0.2",
+        "multer": "^2.4.0",
+        "pg": "^8.12.0",
+        "socket.io": "^4.7.5"
+      },
+      "devDependencies": {
+        "prisma": "^5.18.0"
+      }
+    }
+
+================================================================
+ FILE: project-tree.txt
+ SIZE: 3015 bytes
+================================================================
+    .
+    ├── config
+    │   └── hospitals.example.json
+    ├── ecosystem.config.js
+    ├── .env
+    ├── .env.example
+    ├── .gitignore
+    ├── package.json
+    ├── package-lock.json
+    ├── prisma
+    │   ├── dev.db
+    │   ├── migrations
+    │   │   ├── 20260828122954_init
+    │   │   │   └── migration.sql
+    │   │   ├── 20260828123238_init
+    │   │   │   └── migration.sql
+    │   │   ├── 20260910122053_init
+    │   │   │   └── migration.sql
+    │   │   ├── 20260924131447_add_patient_discharge_and_search
+    │   │   │   └── migration.sql
+    │   │   ├── 20261001085326_add_system_settings
+    │   │   │   └── migration.sql
+    │   │   ├── 20261002080206_phase_a_originator_and_workflow
+    │   │   │   └── migration.sql
+    │   │   ├── 20261005111208_add_labour_relations
+    │   │   │   └── migration.sql
+    │   │   ├── 20261012080926_add_establishment
+    │   │   │   └── migration.sql
+    │   │   ├── 20261016095720_add_projects_and_attachments
+    │   │   │   └── migration.sql
+    │   │   ├── 20261020071818_add_audit_log
+    │   │   │   └── migration.sql
+    │   │   └── migration_lock.toml
+    │   ├── schema.prisma
+    │   └── seed.js
+    ├── project-tree.txt
+    ├── public
+    │   ├── entry.html
+    │   ├── index.html
+    │   ├── js
+    │   │   ├── core.js
+    │   │   ├── hr.js
+    │   │   ├── it.js
+    │   │   ├── nurses.js
+    │   │   ├── procurement.js
+    │   │   ├── projects.js
+    │   │   ├── stores.js
+    │   │   └── superadmin.js
+    │   ├── logo.jpg
+    │   ├── manifest.json
+    │   ├── portals
+    │   │   ├── hr.html
+    │   │   ├── it.html
+    │   │   ├── nurses.html
+    │   │   ├── procurement.html
+    │   │   ├── projects.html
+    │   │   ├── stores.html
+    │   │   └── superadmin.html
+    │   ├── style.css
+    │   ├── sw.js
+    │   └── uploads
+    │       └── disciplinary
+    │           └── case-1-1791275998309-1tyt2w.pdf
+    ├── setup.sh
+    ├── sql
+    │   └── trigger.sql
+    ├── sqlite-backup.json
+    └── src
+        ├── adapters
+        ├── audit.js
+        ├── auth.js
+        ├── index.js
+        ├── pgListener.js
+        ├── prismaClient.js
+        └── routes
+            ├── audit.js
+            ├── auth.js
+            ├── disciplinary.js
+            ├── employees.js
+            ├── establishment.js
+            ├── inventory.js
+            ├── orders.js
+            ├── patients.js
+            ├── projects.js
+            ├── settings.js
+            └── wards.js
+    
+    23 directories, 63 files
+
+================================================================
+ FILE: setup.sh
+ SIZE: 1440 bytes
+================================================================
+    #!/bin/bash
+    set -e
+    
+    echo "🚀 MushaMumwe Setup — One Command"
+    echo ""
+    
+    if ! command -v psql &> /dev/null; then
+      echo "📦 Installing PostgreSQL..."
+      sudo apt update
+      sudo apt install -y postgresql postgresql-contrib
+    fi
+    
+    echo "🗄️  Starting PostgreSQL..."
+    sudo systemctl start postgresql
+    sudo systemctl enable postgresql
+    
+    echo "🔐 Creating database and user..."
+    sudo -u postgres psql <<SQL
+      DROP DATABASE IF EXISTS mushamumwe_test;
+      DROP USER IF EXISTS dashboard_user;
+      CREATE DATABASE mushamumwe_test;
+      CREATE USER dashboard_user WITH PASSWORD 'testpass123';
+      ALTER ROLE dashboard_user WITH CREATEDB;
+      GRANT ALL PRIVILEGES ON DATABASE mushamumwe_test TO dashboard_user;
+    SQL
+    
+    echo "⚙️  Creating .env..."
+    cat > .env <<ENV
+    DATABASE_URL="postgresql://dashboard_user:testpass123@localhost:5432/mushamumwe_test?schema=public"
+    PORT=4000
+    JWT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+    ENV
+    
+    echo "📊 Creating database tables..."
+    npx prisma migrate dev --name init --skip-generate
+    
+    echo "🔧 Generating Prisma client..."
+    npm run prisma:generate
+    
+    echo "🌱 Seeding test data..."
+    npm run seed
+    
+    echo ""
+    echo "✅ Setup complete! Test credentials:"
+    echo ""
+    echo "  Nurses:   nurse1 / nurse123"
+    echo "  Records:  records1 / records123"
+    echo "  Accounts: accounts1 / accounts123"
+    echo "  IT/Admin: it1 / it123"
+    echo ""
+    echo "🌐 Starting server on http://localhost:4000..."
+    npm run dev
+
+================================================================
+ FILE: sql/trigger.sql
+ SIZE: 1325 bytes
+================================================================
+    -- Run this once against the hospital's Postgres database.
+    -- It fires a NOTIFY every time a row in "Patient" changes,
+    -- so the dashboard updates instantly even if the change came
+    -- from the hospital's existing records system, not just this app.
+    
+    -- IMPORTANT: this payload is what gets broadcast live to every connected
+    -- dashboard over the LAN. Deliberately excludes name/dob/nationalId so PII
+    -- never leaves the database, even transiently over the socket connection.
+    CREATE OR REPLACE FUNCTION notify_patient_update() RETURNS trigger AS $$
+    BEGIN
+      PERFORM pg_notify(
+        'patient_updates',
+        json_build_object(
+          'id', NEW.id,
+          'status', NEW.status,
+          'wardId', NEW."wardId",
+          'updatedAt', NEW."updatedAt"
+        )::text
+      );
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+    
+    DROP TRIGGER IF EXISTS patient_update_trigger ON "Patient";
+    
+    CREATE TRIGGER patient_update_trigger
+    AFTER INSERT OR UPDATE ON "Patient"
+    FOR EACH ROW EXECUTE FUNCTION notify_patient_update();
+    
+    -- Suggested scoped role for the dashboard app (adjust table name/case to match real schema):
+    -- CREATE ROLE dashboard_user WITH LOGIN PASSWORD 'change_me';
+    -- GRANT SELECT ON ALL TABLES IN SCHEMA public TO dashboard_user;
+    -- GRANT UPDATE (status, "updatedAt") ON "Patient" TO dashboard_user;
+    -- GRANT INSERT ON "StatusLog" TO dashboard_user;
+
+================================================================
+ FILE: verify-audit-safe.sh
+ SIZE: 5942 bytes
+================================================================
+    #!/usr/bin/env bash
+    # verify-audit-safe.sh — read-only, never starts the server
+    set -uo pipefail
+    cd "$(dirname "$0")"
+    
+    PASS=0; FAIL=0; WARN=0
+    ok()   { echo "  ✅ $*"; PASS=$((PASS+1)); }
+    bad()  { echo "  ❌ $*"; FAIL=$((FAIL+1)); }
+    warn() { echo "  ⚠️  $*"; WARN=$((WARN+1)); }
+    hdr()  { echo; echo "── $* ───────────────────────────────────────"; }
+    
+    # ---- 1. Syntax ----
+    hdr "1. Syntax"
+    for f in src/index.js src/auditMiddleware.js src/audit.js; do
+      node -c "$f" 2>/dev/null && ok "$f" || bad "$f SYNTAX ERROR"
+    done
+    
+    # ---- 2. Circular dep: load auditMiddleware.js ONLY (no server) ----
+    hdr "2. Circular dependency (isolated require, no server)"
+    OUT=$(node --trace-warnings -e "
+      try {
+        const m = require('./src/auditMiddleware');
+        console.log('writeAuditRow=' + typeof m.writeAuditRow);
+        console.log('computeHashes=' + typeof m.computeHashes);
+        process.exit(0);
+      } catch (e) {
+        console.error('LOAD_FAIL: ' + e.message);
+        process.exit(1);
+      }
+    " 2>&1)
+    echo "$OUT" | grep -qi "circular dependency" \
+      && bad "circular dependency warning present" \
+      || ok "no circular dependency warnings"
+    echo "$OUT" | grep -q "writeAuditRow=function" \
+      && ok "writeAuditRow resolves to function" \
+      || bad "writeAuditRow not a function — cycle still present"
+    echo "$OUT" | grep -q "computeHashes=function" \
+      && ok "computeHashes resolves to function" \
+      || warn "computeHashes not exported"
+    
+    # ---- 3. Dedup guard ----
+    hdr "3. Dedup guard"
+    grep -q "startsWith('/api/auth/login')" src/auditMiddleware.js \
+      && ok "guard present" \
+      || bad "guard MISSING — login will write 2 rows"
+    
+    # ---- 4. Single writeAuditRow definition ----
+    hdr "4. writeAuditRow defined once"
+    N=$(grep -cE "^(async )?function writeAuditRow|^const writeAuditRow" src/auditMiddleware.js src/audit.js 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
+    [[ "$N" -eq 1 ]] && ok "defined exactly once" \
+      || bad "defined $N times (expected 1)"
+    
+    # ---- 5. Mount order ----
+    hdr "5. Mount order"
+    AL=$(grep -n "app.use('/api', auditMiddleware())" src/index.js | head -1 | cut -d: -f1)
+    RL=$(grep -n "app.use('/api', auditReadMiddleware())" src/index.js | head -1 | cut -d: -f1)
+    FR=$(grep -nE "^app\.use\('/api/[a-z]" src/index.js | head -1 | cut -d: -f1)
+    if [[ -n "$AL" && -n "$RL" && -n "$FR" && "$AL" -lt "$FR" && "$RL" -lt "$FR" ]]; then
+      ok "audit at $AL/$RL, first route at $FR — order OK"
+    else
+      bad "audit=$AL/$RL firstRoute=$FR — ORDER WRONG"
+    fi
+    
+    # ---- 6. PM2 ----
+    hdr "6. PM2"
+    if command -v pm2 >/dev/null; then
+      S=$(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const p=JSON.parse(s).find(x=>x.name==='mushamumwe');console.log(p?p.pm2_env.status:'missing')}catch(e){console.log('parse-error')}})")
+      [[ "$S" == "online" ]] && ok "status online" || bad "status=$S"
+    else
+      warn "pm2 not on PATH"
+    fi
+    
+    # ---- 7. Logs ----
+    hdr "7. [audit] errors in logs"
+    if [[ -f logs/error.log ]]; then
+      C=$(grep -c "\[audit\]" logs/error.log 2>/dev/null || echo 0)
+      if [[ "$C" -eq 0 ]]; then ok "no [audit] errors"
+      else bad "$C [audit] errors — last 3:"; grep "\[audit\]" logs/error.log | tail -3 | sed 's/^/     /'
+      fi
+    else warn "logs/error.log missing"
+    fi
+    
+    # ---- 8. Live login test ----
+    hdr "8. Live login test"
+    BEFORE=$(sqlite3 prisma/dev.db "SELECT COALESCE(MAX(id),0) FROM AuditLog;" 2>/dev/null || echo 0)
+    RESP=$(curl -s -m 5 -X POST http://localhost:4000/api/auth/login \
+      -H 'Content-Type: application/json' \
+      -d '{"username":"nurse1","password":"nurse123","department":"Nurses"}' || echo CURL_FAIL)
+    TOKEN=$(echo "$RESP" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).token||'')}catch(e){console.log('')}})")
+    sleep 1
+    AFTER=$(sqlite3 prisma/dev.db "SELECT COALESCE(MAX(id),0) FROM AuditLog;" 2>/dev/null || echo 0)
+    DELTA=$((AFTER-BEFORE))
+    [[ -n "$TOKEN" ]] && ok "login token len ${#TOKEN}" || bad "login failed: $(echo "$RESP" | head -c 120)"
+    if [[ "$DELTA" -eq 1 ]]; then ok "exactly 1 new row (dedup working)"
+    elif [[ "$DELTA" -eq 2 ]]; then bad "2 rows — dedup not effective"
+    elif [[ "$DELTA" -eq 0 ]]; then bad "0 rows — write failing"
+    else warn "$DELTA rows"; fi
+    
+    # ---- 9. Live GET test ----
+    hdr "9. Live GET test"
+    if [[ -n "$TOKEN" ]]; then
+      B=$(sqlite3 prisma/dev.db "SELECT COALESCE(MAX(id),0) FROM AuditLog;" 2>/dev/null || echo 0)
+      curl -s -m 5 -H "Authorization: Bearer $TOKEN" http://localhost:4000/api/patients >/dev/null || true
+      sleep 1
+      A=$(sqlite3 prisma/dev.db "SELECT COALESCE(MAX(id),0) FROM AuditLog;" 2>/dev/null || echo 0)
+      D=$((A-B))
+      [[ "$D" -eq 1 ]] && ok "GET produced 1 read row" || bad "GET produced $D rows (expected 1)"
+      LAST=$(sqlite3 prisma/dev.db "SELECT action FROM AuditLog ORDER BY id DESC LIMIT 1;" 2>/dev/null || echo "?")
+      [[ "$LAST" == "read" ]] && ok "newest action=read" || warn "newest action=$LAST"
+    fi
+    
+    # ---- 10. Chain ----
+    hdr "10. Hash chain"
+    CH=$(sqlite3 -separator '|' prisma/dev.db \
+      "SELECT id,prevHash,rowHash FROM AuditLog WHERE rowHash IS NOT NULL ORDER BY id;" 2>/dev/null \
+    | awk -F'|' 'NR==1{p=$3;next}{print ($2==p?"OK":"BROKEN");p=$3}')
+    BROKEN=$(echo "$CH" | grep -c BROKEN || true)
+    TOTAL=$(echo "$CH" | wc -l | tr -d ' ')
+    if [[ "$TOTAL" -eq 0 ]]; then warn "no hashed rows yet"
+    elif [[ "$BROKEN" -le 1 ]]; then ok "$TOTAL links, $BROKEN broken (≤1 acceptable seam)"
+    else bad "$BROKEN broken links"; fi
+    
+    echo; echo "════════════════════════════════════════════════"
+    printf " PASS=%d  FAIL=%d  WARN=%d\n" "$PASS" "$FAIL" "$WARN"
+    echo "════════════════════════════════════════════════"
+    if [[ "$FAIL" -eq 0 ]]; then echo " ✅ FIX VERIFIED"; exit 0; else echo " ❌ $FAIL failure(s)"; exit 1; fi
+
+================================================================
+ END — 10 files
+================================================================

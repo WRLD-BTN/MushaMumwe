@@ -1,6 +1,6 @@
 // src/auditMiddleware.js
 //
-// Express middleware that records every /api call as an AuditLog row and
+// Express middleware that records /api calls as AuditLog rows and
 // maintains a SHA-256 hash chain (prevHash -> rowHash) so DB tampering is
 // detectable.
 //
@@ -9,8 +9,10 @@
 //     persisted fields + prevHash. Recomputing later MUST reproduce the same
 //     digest — so we never include Date.now(), request objects, or anything
 //     whose serialization could vary.
-//   * The previous hash is read inside the same transaction as the insert,
-//     so two concurrent writes cannot both link to the same predecessor.
+//   * Audit writes run through a single queue, one at a time. That keeps the
+//     chain linear (no two rows linking to the same predecessor) and stops
+//     concurrent writes fighting over the SQLite write lock.
+//   * The previous hash is read inside the same transaction as the insert.
 //   * Genesis row uses prevHash = '0'.repeat(64). Pre-migration rows with a
 //     NULL rowHash are skipped by "SELECT ... WHERE rowHash IS NOT NULL".
 //   * Failures to write an audit row are logged but never bubble up to the
@@ -21,14 +23,26 @@
 //   * /api/auth/login is skipped by the generic middleware because
 //     routes/auth.js already calls auditLogin() for that path; recording
 //     it here too would produce a duplicate row per login.
+//   * The user is read when the response ENDS, not when the request starts.
+//     requireAuth runs inside each route, after this middleware, so req.user
+//     does not exist yet at request start.
+//   * Reads are noisy (the live board alone fires ~14 per refresh), so only
+//     reads of sensitive data (READ_AUDITED) are logged. All writes are
+//     logged, including failed ones.
+//   * The rest of each request runs inside an AsyncLocalStorage context
+//     (auditContext.js). prismaClient.js reads it to log every database
+//     insert/update/delete (before -> after) under the acting user.
 
 const crypto = require('crypto');
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('./prismaClient');
 const { clientIp, deviceTag } = require('./auditUtils');
+const { als } = require('./auditContext');
 
 const HASH_ALGO = 'sha256';
 const GENESIS_HASH = '0'.repeat(64);
+
+// Route segments (/api/<name>) whose GET requests are worth logging.
+const READ_AUDITED = ['disciplinary', 'accounts', 'healthinfo'];
 
 // ------------------------------------------------------------
 // Canonical serialization + hashing
@@ -76,6 +90,16 @@ async function computeHashes(data, prevHash) {
 }
 
 // ------------------------------------------------------------
+// Write queue: one audit write at a time
+// ------------------------------------------------------------
+let writeQueue = Promise.resolve();
+function enqueue(task) {
+  const run = writeQueue.then(task);
+  writeQueue = run.catch(() => {});
+  return run;
+}
+
+// ------------------------------------------------------------
 // Insertion with chain link (transactional)
 // ------------------------------------------------------------
 async function writeAuditRow(req, fields) {
@@ -118,7 +142,8 @@ async function writeAuditRow(req, fields) {
     role: role || 'unknown',
     action,
     entity,
-    entityId,
+    // entityId column is a String; routes sometimes pass a number
+    entityId: entityId != null ? String(entityId) : null,
     summary,
     method,
     path,
@@ -136,7 +161,7 @@ async function writeAuditRow(req, fields) {
   };
 
   try {
-    await prisma.$transaction(async (tx) => {
+    await enqueue(() => prisma.$transaction(async (tx) => {
       const prev = await tx.auditLog.findFirst({
         where: { rowHash: { not: null } },
         orderBy: { id: 'desc' },
@@ -152,7 +177,7 @@ async function writeAuditRow(req, fields) {
           rowHash,
         },
       });
-    });
+    }));
   } catch (e) {
     // Auditing must never crash the request.
     console.error('[audit] write failed:', e.message);
@@ -166,9 +191,6 @@ function makeMiddleware(forceAction) {
   return function auditMiddlewareInner(req, res, next) {
     const start = Date.now();
 
-    // Attach identity from req.user if present (auth middleware runs first).
-    const u = req.user || {};
-
     // ---- Login dedup guard ------------------------------------------------
     // routes/auth.js calls auditLogin() for POST /api/auth/login, which writes
     // a row with action='login'. If we also record it here, every login
@@ -180,53 +202,70 @@ function makeMiddleware(forceAction) {
     }
     // -----------------------------------------------------------------------
 
+    // Correlation id: lets later per-change rows be tied back to this request.
+    if (!req.id) req.id = crypto.randomUUID();
+
     // Capture the final status after the response finishes.
     const originalEnd = res.end.bind(res);
     res.end = function patchedEnd(...args) {
-      try {
-        req._auditStatus = res.statusCode;
-        req._auditSuccess = res.statusCode >= 200 && res.statusCode < 400;
-        req._auditDurationMs = Date.now() - start;
+      if (!req._auditDone) {
+        req._auditDone = true;
+        try {
+          const url = req.originalUrl || req.url || '';
+          const method = (req.method || '').toUpperCase();
+          const isWrite = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+          const entity = inferEntity(url);
 
-        // Infer action: read vs the method-based default.
-        const action = forceAction
-          ? forceAction
-          : (req.method === 'GET' ? 'read' : inferAction(req.method));
+          // Writes always; reads only for sensitive entities.
+          if (forceAction || isWrite || READ_AUDITED.includes(entity)) {
+            // requireAuth ran inside the route, so req.user exists by now.
+            const u = req.user || {};
 
-        const entity = inferEntity(req.originalUrl || req.url || '');
-        const summary = `${req.method} ${req.originalUrl || req.url} -> ${res.statusCode}`;
+            req._auditStatus = res.statusCode;
+            req._auditSuccess = res.statusCode >= 200 && res.statusCode < 400;
+            req._auditDurationMs = Date.now() - start;
 
-        // Fire-and-forget; the transaction inside writeAuditRow is atomic.
-        // .catch() prevents an unhandled rejection if prisma ever throws
-        // outside writeAuditRow's own try/catch (e.g. tx rollback).
-        Promise.resolve(
-          writeAuditRow(req, {
-            action,
-            entity,
-            entityId: null,
-            summary,
-            before: null,
-            after: null,
-            body: null,
-            query: req.originalUrl && req.originalUrl.includes('?')
-              ? req.originalUrl.split('?')[1]
-              : null,
-            username:   u.username   || 'anonymous',
-            fullName:   u.fullName   || 'Anonymous',
-            department: u.department || 'unknown',
-            role:       u.role       || 'unknown',
-            userId:     u.id         || null,
-          })
-        ).catch((e) => {
-          console.error('[audit] async write rejected:', e.message);
-        });
-      } catch (e) {
-        console.error('[audit] end-hook failed:', e.message);
+            // Infer action: read vs the method-based default.
+            const action = forceAction
+              ? forceAction
+              : (method === 'GET' ? 'read' : inferAction(method));
+
+            const summary = `${req.method} ${url} -> ${res.statusCode}`;
+
+            // Fire-and-forget; the queue + transaction inside writeAuditRow
+            // keep the chain consistent. .catch() prevents an unhandled
+            // rejection if prisma ever throws outside writeAuditRow's own
+            // try/catch.
+            Promise.resolve(
+              writeAuditRow(req, {
+                action,
+                entity,
+                entityId: null,
+                summary,
+                before: null,
+                after: null,
+                body: null,
+                query: url.includes('?') ? url.split('?')[1] : null,
+                username:   u.username   || 'anonymous',
+                fullName:   u.fullName   || 'Anonymous',
+                department: u.department || 'unknown',
+                role:       u.role       || 'unknown',
+                userId:     u.id         || null,
+              })
+            ).catch((e) => {
+              console.error('[audit] async write rejected:', e.message);
+            });
+          }
+        } catch (e) {
+          console.error('[audit] end-hook failed:', e.message);
+        }
       }
       return originalEnd(...args);
     };
 
-    next();
+    // Run the rest of the request inside this context so the Prisma extension
+    // knows who is making each database change.
+    als.run({ req }, next);
   };
 }
 
@@ -246,7 +285,7 @@ function inferEntity(url) {
   return m ? m[1] : 'unknown';
 }
 
-const auditMiddleware     = () => makeMiddleware(null);      // writes: POST/PUT/PATCH/DELETE
+const auditMiddleware     = () => makeMiddleware(null);      // writes + sensitive reads
 const auditReadMiddleware = () => makeMiddleware('read');    // forced action='read'
 
 module.exports = {

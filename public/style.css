@@ -678,3 +678,97 @@ body.live-board { background: var(--board-bg); color: var(--board-text); min-hei
   border-color: #dc2626 !important;
   box-shadow: 0 6px 16px rgba(220, 38, 38, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08);
 }
+/* ============================================================
+   MORNING BRIEF STYLING
+   ============================================================ */
+
+.morning-brief-card {
+  position: relative;
+  background: linear-gradient(135deg, var(--board-surface) 0%, var(--board-surface-2) 100%);
+  border: 1.5px solid var(--board-line);
+  border-radius: 10px;
+  padding: 20px 24px;
+  overflow: hidden;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+}
+
+.brief-accent-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 6px;
+  background: linear-gradient(to bottom, #dc2626, #ea580c);
+}
+
+.brief-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--board-line);
+}
+
+.brief-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--board-text);
+}
+
+.pulsing-dot {
+  width: 8px;
+  height: 8px;
+  background-color: #dc2626;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7);
+  animation: pulse-red 2s infinite;
+}
+
+@keyframes pulse-red {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+}
+
+.brief-timestamp {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--board-muted);
+  font-weight: 600;
+}
+
+.brief-content {
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--board-text);
+  font-weight: 500;
+}
+
+.brief-stat {
+  font-weight: 900;
+  font-size: 16px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin: 0 2px;
+}
+
+.brief-stat.critical {
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.brief-stat.warning {
+  color: #d97706;
+  background: rgba(217, 119, 6, 0.1);
+}
+
+.brief-stat.success {
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.1);
+}

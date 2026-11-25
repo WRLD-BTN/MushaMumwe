@@ -6,9 +6,21 @@ const router = express.Router();
 
 const VALID_STATUSES = ['admitted', 'treatment', 'in_treatment', 'discharged', 'deceased'];
 
-function normalizeStatus(s) {
+
+    function normalizeStatus(s) {
   if (s === 'in_treatment') return 'treatment';
   return s;
+}
+
+// Only clinical staff may view full patient PII (name, nationalId, phone, diagnosis).
+function requirePatientRead(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
+  const dept = String(req.user.department || '').toLowerCase();
+  const allowed = ['nurses', 'medical', 'it', 'superadmin'];
+  if (!allowed.includes(dept)) {
+    return res.status(403).json({ error: 'Only clinical staff may view patient records' });
+  }
+  next();
 }
 
 function parseRange(query) {
@@ -31,7 +43,7 @@ function parseRange(query) {
   return { from, to };
 }
 
-router.get('/', requireAuth, async (req, res) => {
+router.get('/', requireAuth, requirePatientRead, async (req, res) => {
   try {
     const { search, status, ward, diagnosis, from, to } = req.query;
     const where = {};
@@ -361,7 +373,7 @@ router.patch('/:id/discharge', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/:id', requireAuth, async (req, res) => {
+router.get('/:id', requireAuth, requirePatientRead, async (req, res) => {
   try {
     const patient = await prisma.patient.findUnique({
       where: { id: Number(req.params.id) },

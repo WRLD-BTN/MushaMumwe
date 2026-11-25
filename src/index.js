@@ -22,6 +22,7 @@ app.use('/api', (req, res, next) => {
 
 const staticOptions = {
   etag: false,
+  dotfiles: 'deny',
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html') || filePath.endsWith('.js') || filePath.endsWith('.css')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -31,11 +32,13 @@ const staticOptions = {
   }
 };
 
+app.use("/uploads", (req, res) => res.status(403).end());
 app.use(express.static('public', staticOptions));
 
 const { auditMiddleware, auditReadMiddleware } = require('./auditMiddleware');
 app.use('/api', auditMiddleware());
-app.use('/api', auditReadMiddleware());
+// DUPLICATE — see error.log 2026-11-20: doubled every GET into 2 audit rows, stormed SQLite
+// app.use('/api', auditReadMiddleware());
 
 const CLEAN_ROUTES = ['/dashboard', '/login', '/nurses', '/medical', '/it', '/procurement', '/stores', '/hr', '/admin', '/accounts', '/security', '/radiography', '/catering', '/laundry', '/mortuary', '/son', '/som', '/healthinfo', '/biomedical'];
 
@@ -101,6 +104,13 @@ app.locals.emit = (event, payload) => io.emit(event, payload);
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
   socket.on('disconnect', () => console.log('Client disconnected:', socket.id));
+});
+app.use((err, req, res, next) => {
+  console.error("[error]", req.method, req.originalUrl, "-", err.message);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({
+    error: process.env.NODE_ENV === "production" ? "Internal server error" : err.message,
+  });
 });
 
 const PORT = process.env.PORT || 4000;

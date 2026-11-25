@@ -21,12 +21,39 @@ function schoolFromDept(dept) {
   return null;
 }
 
+// The portal page a request came from: /son = Nursing, /som = Midwifery.
+function schoolFromReferer(req) {
+  const ref = req.get('referer');
+  if (!ref) return null;
+  try {
+    const path = new URL(ref).pathname.replace(/\/+$/, '').toLowerCase();
+    if (path === '/son') return 'Nursing';
+    if (path === '/som') return 'Midwifery';
+  } catch (e) { /* ignore a bad referer */ }
+  return null;
+}
+
+// A school-staff user always gets their own school. Super Admin and IT are not
+// tied to one school (a Super Admin token says "SuperAdmin" even when the
+// browser is "acting as" a school), so for them the school comes from, in order:
+// an explicit ?school= / body.school, an X-Acting-Department header, or the
+// portal page the request came from.
+function resolveSchool(req) {
+  const own = schoolFromDept(req.user && req.user.department);
+  if (own) return own;
+
+  const explicit = (req.query && req.query.school) || (req.body && req.body.school);
+  return schoolFromDept(explicit)
+    || schoolFromDept(req.get('x-acting-department'))
+    || schoolFromReferer(req);
+}
+
 // ============================================================
 // STUDENTS
 // ============================================================
 router.get('/students', requireAuth, requireSchools, async (req, res) => {
   try {
-    const school = schoolFromDept(req.user.department) || req.query.school;
+    const school = resolveSchool(req);
     if (!school) return res.status(400).json({ error: 'School not determined' });
     
     const { search, status } = req.query;
@@ -52,7 +79,7 @@ router.get('/students', requireAuth, requireSchools, async (req, res) => {
 });
 
 router.post('/students', requireAuth, requireSchools, async (req, res) => {
-  const school = schoolFromDept(req.user.department);
+  const school = resolveSchool(req);
   if (!school) return res.status(400).json({ error: 'School not determined' });
   
   const { name, intakeYear, currentClass, currentWard } = req.body;
@@ -111,7 +138,7 @@ router.patch('/students/:id/ward', requireAuth, requireSchools, async (req, res)
 // ============================================================
 router.get('/schedule', requireAuth, requireSchools, async (req, res) => {
   try {
-    const school = schoolFromDept(req.user.department) || req.query.school;
+    const school = resolveSchool(req);
     if (!school) return res.status(400).json({ error: 'School not determined' });
     
     const schedule = await prisma.classSchedule.findMany({
@@ -123,7 +150,7 @@ router.get('/schedule', requireAuth, requireSchools, async (req, res) => {
 });
 
 router.post('/schedule', requireAuth, requireSchools, async (req, res) => {
-  const school = schoolFromDept(req.user.department);
+  const school = resolveSchool(req);
   if (!school) return res.status(400).json({ error: 'School not determined' });
   
   const { title, tutor, location, dayOfWeek, startTime, endTime } = req.body;

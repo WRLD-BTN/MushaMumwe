@@ -1,15 +1,11 @@
 // ============================================================
-// COMPREHENSIVE SEED — Sally Mugabe Central Hospital
+// COMPREHENSIVE SEED - Sally Mugabe Central Hospital
 // ============================================================
 // DESIGN PRINCIPLES:
 //
 //  1. Cause before effect.
 //     Every row's current state is produced by writing the SEQUENCE OF
 //     EVENTS that led to it. No direct writes to terminal states.
-//     e.g. status 'ordered' implies a ProcurementOrder exists; status
-//     'received' implies an ItemReceive exists and inventory was
-//     incremented; status 'terminated' implies an EmployeeStatusLog
-//     active → terminated exists.
 //
 //  2. Every action has its enabling data.
 //     If Stores receives an order for "Surgical Gloves", the seed has
@@ -20,14 +16,30 @@
 //     If a workflow's preconditions aren't met by end of seed, the seed
 //     FAILS LOUDLY, not silently. Better a red seed than a grey board.
 //
-// Run: npm run seed
+//  4. Realistic timeframe.
+//     Data spans from January 1, 2026 up to the current moment.
+//     Nothing that has already "happened" is ever dated in the future.
+//
+// Run: npm run seed                      (keeps the audit log)
+//      npm run seed -- --wipe-audit      (also wipes the audit log)
 // WARNING: Destructive. Wipes all data first.
+//
+// MAINTENANCE MODE: the run is recorded in the audit log as two entries,
+// "reseed_started" and "reseed_completed" (with row counts before/after),
+// signed by who ran it. Row-by-row changes are not logged.
 // ============================================================
 
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
+const os = require('os');
+const crypto = require('crypto');
+const sharedPrisma = require('../src/prismaClient');
+const { writeAuditRow } = require('../src/auditMiddleware');
 
 const prisma = new PrismaClient();
+
+const START_DATE = new Date('2026-01-01T00:00:00Z');
+const NOW = new Date();
 
 // ============================================================
 // NAME POOLS (Zimbabwean)
@@ -65,8 +77,7 @@ const SURNAMES = [
 ];
 
 // ============================================================
-// DIAGNOSES — grouped by specialty so patients land in
-// clinically plausible wards
+// DIAGNOSES
 // ============================================================
 const DIAGNOSES_BY_SPECIALTY = {
   general: [
@@ -107,26 +118,13 @@ const BLOOD_GROUPS = ['A+','A-','B+','B-','AB+','AB-','O+','O-'];
 const REVIEW_DEPARTMENTS = ['Outpatient','Nurses','Medical','Pharmacy','Laboratory'];
 
 // ============================================================
-// DEPARTMENTS — weighted for realistic hospital shape
-// Sums to ~1000 employees
+// DEPARTMENTS
 // ============================================================
 const DEPT_WEIGHTS = {
-  'Nurses': 180,
-  'Medical': 60,
-  'Mortuary': 8,
-  'School of Nursing': 15,
-  'School of Midwifery': 12,
-  'Biomedical Equipment': 10,
-  'Radiography': 14,
-  'Catering': 22,
-  'Security': 16,
-  'Laundry': 12,
-  'Health Information': 8,
-  'Accounts': 6,
-  'IT': 5,
-  'Stores': 8,
-  'Procurement': 6,
-  'HR': 6,
+  'Nurses': 180, 'Medical': 60, 'Mortuary': 8, 'School of Nursing': 15,
+  'School of Midwifery': 12, 'Biomedical Equipment': 10, 'Radiography': 14,
+  'Catering': 22, 'Security': 16, 'Laundry': 12, 'Health Information': 8,
+  'Accounts': 6, 'IT': 5, 'Stores': 8, 'Procurement': 6, 'HR': 6,
 };
 
 const ROLES_BY_DEPT = {
@@ -148,22 +146,15 @@ const ROLES_BY_DEPT = {
   HR: ['HR Manager','HR Officer','Recruitment Officer'],
 };
 
-// ============================================================
-// SUPPLIERS — for procurement orders
-// ============================================================
 const SUPPLIERS = [
-  'MedSupply Zimbabwe (Pvt) Ltd',
-  'National Pharmaceuticals Ltd',
-  'Harare Medical Wholesalers',
-  'Bulawayo Surgical Supplies',
-  'Zimbabwe Health Consumables',
-  'Midlands Medical Distributors',
-  'Continental MedEquip',
-  'Southern Cross Healthcare',
+  'MedSupply Zimbabwe (Pvt) Ltd', 'National Pharmaceuticals Ltd',
+  'Harare Medical Wholesalers', 'Bulawayo Surgical Supplies',
+  'Zimbabwe Health Consumables', 'Midlands Medical Distributors',
+  'Continental MedEquip', 'Southern Cross Healthcare',
 ];
 
 // ============================================================
-// DISCIPLINARY POOLS
+// DISCIPLINARY
 // ============================================================
 const DISCIPLINARY_OFFENSES = [
   'Absenteeism','Late arrival','Insubordination','Negligence','Misconduct',
@@ -233,7 +224,7 @@ function pickPatientStatus(dayAge) {
     return 'deceased';
   }
   if (r < 0.05) return 'treatment';
-  if (r < 0.90) return 'discharged';
+  if (r < 0.95) return 'discharged';
   return 'deceased';
 }
 
@@ -255,24 +246,45 @@ function pickDisciplinaryStatus(dayAge) {
   return 'under_investigation';
 }
 
-function randomDateWithinDays(daysAgo, hourStart = 6, hourEnd = 22) {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  const hours = hourStart + Math.floor(Math.random() * (hourEnd - hourStart));
-  d.setHours(hours, Math.floor(Math.random() * 60), Math.floor(Math.random() * 60), 0);
+// If d is in the future, pull it back to a random moment between floor and NOW.
+// (also catches invalid dates, since NaN <= NOW is false)
+function clampAfter(d, floor) {
+  if (d <= NOW) return d;
+  const lo = floor.getTime();
+  return new Date(lo + Math.random() * Math.max(0, NOW.getTime() - lo));
+}
+
+function startOfToday() {
+  const d = new Date(NOW);
+  d.setHours(0, 0, 0, 0);
   return d;
+}
+
+function randomDate(start, end, startHour = 6, endHour = 22) {
+  const d = new Date(start.getTime() + Math.random() * (end.getTime() - start.getTime()));
+  const hours = startHour + Math.floor(Math.random() * (endHour - startHour));
+  d.setHours(hours, Math.floor(Math.random() * 60), Math.floor(Math.random() * 60), 0);
+  return clampAfter(d, startOfToday());
 }
 
 function todayAtHour(hourStart = 8, hourEnd = 18) {
   const d = new Date();
   const hours = hourStart + Math.floor(Math.random() * (hourEnd - hourStart));
   d.setHours(hours, Math.floor(Math.random() * 60), Math.floor(Math.random() * 60), 0);
-  return d;
+  return clampAfter(d, startOfToday());
 }
 
 function dateOffsetDays(offset) {
   const d = new Date();
   d.setDate(d.getDate() + offset);
+  return d;
+}
+
+// A time of day, N days before today (never later than "now" is the caller's job to check).
+function atTime(daysAgo, hour, minute) {
+  const d = new Date(NOW);
+  d.setDate(d.getDate() - daysAgo);
+  d.setHours(hour, minute, Math.floor(Math.random() * 60), 0);
   return d;
 }
 
@@ -290,21 +302,38 @@ function makeName(gender) {
 }
 
 // ============================================================
-// CAUSAL HELPERS — write the workflow, not the state
+// PLAUSIBLE TRANSFER PAIRS
+// Transfers only move between departments with related functions.
 // ============================================================
+const TRANSFER_PAIRS = [
+  ['Nurses', 'Medical'],
+  ['Medical', 'Nurses'],
+  ['Radiography', 'Biomedical Equipment'],
+  ['Biomedical Equipment', 'Radiography'],
+  ['Health Information', 'Accounts'],
+  ['Accounts', 'Health Information'],
+  ['Catering', 'Laundry'],
+  ['Laundry', 'Catering'],
+  ['School of Nursing', 'Nurses'],
+  ['Nurses', 'School of Nursing'],
+  ['School of Midwifery', 'Nurses'],
+  ['Nurses', 'School of Midwifery'],
+  ['Stores', 'Procurement'],
+  ['Procurement', 'Stores'],
+];
 
-// Transition an OrderRequest through the workflow, writing
-// OrderRequestStatusLog at each step. Returns nothing.
+function pickTransferPair(fromDept) {
+  const valid = TRANSFER_PAIRS.filter(p => p[0] === fromDept);
+  if (valid.length === 0) return null;
+  return pick(valid);
+}
+
+// ============================================================
+// CAUSAL HELPERS
+// ============================================================
 async function transitionOrder(orderRequestId, oldStatus, newStatus, changedBy, notes, timestamp) {
   await prisma.orderRequestStatusLog.create({
-    data: {
-      orderRequestId,
-      oldStatus,
-      newStatus,
-      changedBy,
-      notes: notes || null,
-      timestamp: timestamp || new Date(),
-    },
+    data: { orderRequestId, oldStatus, newStatus, changedBy, notes: notes || null, timestamp: timestamp || new Date() },
   });
   await prisma.orderRequest.update({
     where: { id: orderRequestId },
@@ -312,41 +341,65 @@ async function transitionOrder(orderRequestId, oldStatus, newStatus, changedBy, 
   });
 }
 
-// Transition an Employee through the workflow, writing
-// EmployeeStatusLog at each step.
 async function transitionEmployee(employeeId, oldStatus, newStatus, changedBy, timestamp) {
   await prisma.employeeStatusLog.create({
-    data: {
-      employeeId,
-      oldStatus,
-      newStatus,
-      changedBy,
-      timestamp: timestamp || new Date(),
-    },
+    data: { employeeId, oldStatus, newStatus, changedBy, timestamp: timestamp || new Date() },
   });
   await prisma.employee.update({
     where: { id: employeeId },
-    data: {
-      status: newStatus,
-      ...(newStatus === 'terminated' ? { terminationDate: timestamp || new Date() } : {}),
-    },
+    data: { status: newStatus, ...(newStatus === 'terminated' ? { terminationDate: timestamp || new Date() } : {}) },
   });
 }
 
-// Transition a Patient through the workflow, writing StatusLog.
-async function transitionPatient(patientId, oldStatus, newStatus, changedBy, timestamp) {
-  await prisma.statusLog.create({
-    data: {
-      patientId,
-      oldStatus,
-      newStatus,
-      changedBy,
-      timestamp: timestamp || new Date(),
-    },
-  });
-  await prisma.patient.update({
-    where: { id: patientId },
-    data: { status: newStatus },
+// ============================================================
+// MAINTENANCE MODE
+// The seed is a deliberate, destructive maintenance action. It uses its own
+// Prisma client, so per-row change logging is skipped (thousands of rows
+// would drown the audit log). The run is recorded as "started" (row counts
+// before) and "completed" (row counts after) instead. The audit log itself is
+// kept unless --wipe-audit is passed.
+// ============================================================
+const WIPE_AUDIT = process.argv.includes('--wipe-audit');
+const RUN_ID = crypto.randomUUID();
+
+const COUNTED_MODELS = [
+  'ward', 'user', 'employee', 'patient', 'inventoryItem', 'orderRequest',
+  'procurementOrder', 'itemReceive', 'cashFlow', 'project', 'projectUpdate',
+  'disciplinaryCase', 'employeeMovement', 'securityIncident', 'gateLog',
+  'scanRequest', 'mealDelivery', 'linenMovement', 'mortuaryRecord',
+  'patientFile', 'equipment', 'maintenanceLog', 'schoolStudent',
+  'classSchedule', 'auditLog',
+];
+
+async function snapshotCounts() {
+  const out = {};
+  for (const m of COUNTED_MODELS) out[m] = await prisma[m].count();
+  return JSON.stringify(out);
+}
+
+async function auditSeed(action, summary, before, after) {
+  let osUser = 'unknown';
+  try { osUser = os.userInfo().username; } catch (e) { /* ignore */ }
+
+  const req = {
+    id: RUN_ID,
+    method: 'SEED',
+    originalUrl: 'npm run seed' + (WIPE_AUDIT ? ' -- --wipe-audit' : ''),
+    headers: { 'user-agent': 'seed.js on ' + os.hostname() },
+    ip: '127.0.0.1',
+    _auditSuccess: action === 'reseed_started' || action === 'reseed_completed',
+  };
+
+  await writeAuditRow(req, {
+    action,
+    entity: 'Database',
+    summary,
+    before,
+    after,
+    username: 'system',
+    fullName: 'Seed script (' + osUser + ')',
+    department: 'system',
+    role: 'system',
   });
 }
 
@@ -354,15 +407,22 @@ async function transitionPatient(patientId, oldStatus, newStatus, changedBy, tim
 // MAIN
 // ============================================================
 async function main() {
-  console.log('🏥 Seeding database with realistic causal chains...');
+  console.log('Seeding database with realistic causal chains...');
   console.log('');
 
   try {
-    // ============================================================
-    // STEP 1: CLEAR ALL TABLES
-    // ============================================================
-    console.log('🧹 Clearing all tables...');
+    // MAINTENANCE: record what is about to be wiped
+    const beforeCounts = await snapshotCounts();
+    if (WIPE_AUDIT) await prisma.auditLog.deleteMany();
+    await auditSeed(
+      'reseed_started',
+      'Database reseed started' + (WIPE_AUDIT ? ' (audit log wiped by --wipe-audit)' : ''),
+      beforeCounts,
+      null
+    );
 
+    // CLEAR
+    console.log('Clearing all tables...');
     await prisma.mealDelivery.deleteMany();
     await prisma.cateringWard.deleteMany();
     await prisma.cateringMealType.deleteMany();
@@ -395,29 +455,22 @@ async function main() {
     await prisma.employee.deleteMany();
     await prisma.user.deleteMany();
     await prisma.ward.deleteMany();
-    await prisma.auditLog.deleteMany();
+    console.log('  All tables cleared' + (WIPE_AUDIT ? ' (audit log wiped)' : ' (audit log kept)'));
 
-    console.log('  ✓ All tables cleared');
-
-    // ============================================================
-    // STEP 2: WARDS
-    // ============================================================
-    console.log('🏥 Creating wards...');
+    // WARDS
+    console.log('Creating wards...');
     const wards = await Promise.all([
-      prisma.ward.create({ data: { name: 'Ward A', capacity: 20 } }),
-      prisma.ward.create({ data: { name: 'Ward B', capacity: 20 } }),
-      prisma.ward.create({ data: { name: 'ICU', capacity: 10 } }),
-      prisma.ward.create({ data: { name: 'Maternity', capacity: 15 } }),
-      prisma.ward.create({ data: { name: 'Surgical', capacity: 18 } }),
-      prisma.ward.create({ data: { name: 'Paediatrics', capacity: 12 } }),
+      prisma.ward.create({ data: { name: 'Ward A', capacity: 60 } }),
+      prisma.ward.create({ data: { name: 'Ward B', capacity: 60 } }),
+      prisma.ward.create({ data: { name: 'ICU', capacity: 20 } }),
+      prisma.ward.create({ data: { name: 'Maternity', capacity: 40 } }),
+      prisma.ward.create({ data: { name: 'Surgical', capacity: 50 } }),
+      prisma.ward.create({ data: { name: 'Paediatrics', capacity: 40 } }),
     ]);
-    const wardByName = Object.fromEntries(wards.map(w => [w.name, w]));
-    console.log('  ✓ Created ' + wards.length + ' wards');
+    console.log('  Created ' + wards.length + ' wards');
 
-    // ============================================================
-    // STEP 3: CATERING WARDS & MEAL TYPES
-    // ============================================================
-    console.log('🍽️  Seeding catering...');
+    // CATERING
+    console.log('Seeding catering...');
     const cateringWards = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics', 'Outpatient', 'Theatre'];
     for (const name of cateringWards) {
       await prisma.cateringWard.create({ data: { name } });
@@ -426,12 +479,10 @@ async function main() {
     for (const name of mealTypes) {
       await prisma.cateringMealType.create({ data: { name } });
     }
-    console.log('  ✓ Created ' + cateringWards.length + ' catering wards and ' + mealTypes.length + ' meal types');
+    console.log('  Created catering configs');
 
-    // ============================================================
-    // STEP 4: USERS (all 21 test accounts)
-    // ============================================================
-    console.log('👤 Creating users...');
+    // USERS
+    console.log('Creating users...');
     const users = [
       { username: 'nurse1', password: 'nurse123', fullName: 'Sister Mutsa', department: 'Nurses', role: 'staff', wardId: wards[0].id },
       { username: 'nurse2', password: 'nurse123', fullName: 'Nurse Tatenda', department: 'Nurses', role: 'staff', wardId: wards[1].id },
@@ -462,35 +513,28 @@ async function main() {
         data: { username: u.username, passwordHash: hash, fullName: u.fullName, department: u.department, role: u.role, wardId: u.wardId },
       });
     }
-    console.log('  ✓ Created ' + users.length + ' user accounts');
+    console.log('  Created ' + users.length + ' user accounts');
 
-    // ============================================================
-    // STEP 5: EMPLOYEES (1,000, weighted per department)
-    // ============================================================
-    console.log('👥 Creating 1,000 employees (weighted per department)...');
-    const TOTAL_EMPLOYEES = 1000;
+    // EMPLOYEES
+    console.log('Creating 1,000 employees...');
     const empIds = [];
-    let empCreated = 0;
-
-    for (let i = 0; i < TOTAL_EMPLOYEES; i++) {
+    for (let i = 0; i < 1000; i++) {
       const gender = Math.random() < 0.45 ? 'M' : 'F';
       const name = makeName(gender);
       const department = pickWeighted(DEPT_WEIGHTS);
       const role = pick(ROLES_BY_DEPT[department]);
       const status = pickEmployeeStatus();
 
-      const hireDaysAgo = Math.floor(Math.random() * 1825);
-      const hireDate = randomDateWithinDays(hireDaysAgo, 8, 17);
-
+      const hireDate = randomDate(START_DATE, NOW, 8, 17);
       const wardAssigned = ['Nurses', 'Medical'].includes(department);
       const wardId = wardAssigned && Math.random() < 0.85 ? pick(wards).id : null;
 
       let terminationDate = null;
       if (status === 'terminated') {
-        const daysAfterHire = 30 + Math.floor(Math.random() * Math.min(hireDaysAgo, 1000));
+        const daysAfterHire = 30 + Math.floor(Math.random() * 300);
         const tDate = new Date(hireDate);
         tDate.setDate(tDate.getDate() + daysAfterHire);
-        if (tDate <= new Date()) terminationDate = tDate;
+        if (tDate <= NOW) terminationDate = tDate;
       }
 
       try {
@@ -498,7 +542,6 @@ async function main() {
           data: { name, department, role, wardId, status: 'active', hireDate, terminationDate },
         });
 
-        // Write the CAUSAL chain: hired → (active | on_leave | sick | terminated)
         await prisma.employeeStatusLog.create({
           data: { employeeId: employee.id, oldStatus: 'new', newStatus: 'active', changedBy: 'HR Manager', timestamp: hireDate },
         });
@@ -511,42 +554,23 @@ async function main() {
             data: { status, terminationDate },
           });
         }
-
         empIds.push(employee.id);
-        empCreated++;
-        if (empCreated % 250 === 0) console.log('  → ' + empCreated + ' / ' + TOTAL_EMPLOYEES);
       } catch (e) {
         console.error('  Skipped one employee:', e.message);
       }
     }
-    console.log('  ✓ Employees created: ' + empCreated);
+    console.log('  Employees created: ' + empIds.length);
 
-    // ============================================================
-    // STEP 6: PATIENTS (1,500 — uniform across 90 days,
-    //                    with full StatusLog chains)
-    // ============================================================
-    console.log('🏥 Creating 1,500 patients with lifecycle logs...');
-    const TOTAL_PATIENTS = 1500;
-    let patCreated = 0;
+    // PATIENTS
+    console.log('Creating 1,500 patients with lifecycle logs...');
     const patientIds = [];
+    const WARD_SPECIALTY = { 'Maternity': 'obstetric', 'Paediatrics': 'paediatric', 'Surgical': 'surgical', 'ICU': 'icu', 'Ward A': 'general', 'Ward B': 'general' };
 
-    // Ward-specialty mapping — patients land in clinically plausible wards
-    const WARD_SPECIALTY = {
-      'Maternity': 'obstetric',
-      'Paediatrics': 'paediatric',
-      'Surgical': 'surgical',
-      'ICU': 'icu',
-      'Ward A': 'general',
-      'Ward B': 'general',
-    };
-
-    for (let i = 0; i < TOTAL_PATIENTS; i++) {
+    for (let i = 0; i < 1500; i++) {
       const gender = Math.random() < 0.5 ? 'M' : 'F';
-
-      // Uniform admission spread across 90 days (was: 30/40/30 weighted)
-      const daysAgo = Math.floor(Math.random() * 90);
-      const admissionDate = daysAgo === 0 ? todayAtHour(6, 20) : randomDateWithinDays(daysAgo, 6, 20);
-      const status = pickPatientStatus(daysAgo);
+      const admissionDate = randomDate(START_DATE, NOW, 6, 20);
+      const daysInCare = Math.floor((NOW - admissionDate) / 86400000);
+      const status = pickPatientStatus(daysInCare);
 
       const ward = pick(wards);
       const specialty = WARD_SPECIALTY[ward.name] || 'general';
@@ -561,16 +585,13 @@ async function main() {
       let dischargeDate = null, finalDiagnosis = null, treatmentSummary = null, outcome = null;
       let dischargeNotes = null, dischargedBy = null, nextReviewDate = null, reviewDepartment = null, patientInstructions = null;
       let causeOfDeath = null;
-
-      // Work out the actual lifecycle
-      const statusAtAdmission = 'admitted';
       const intermediateStatus = (status === 'discharged' || status === 'deceased') ? 'treatment' : status;
 
       if (status === 'discharged') {
         const stayDays = 2 + Math.floor(Math.random() * 12);
         const dischargeCandidate = new Date(admissionDate);
         dischargeCandidate.setDate(dischargeCandidate.getDate() + stayDays);
-        dischargeDate = dischargeCandidate <= new Date() ? dischargeCandidate : new Date();
+        dischargeDate = dischargeCandidate <= NOW ? dischargeCandidate : new Date();
 
         finalDiagnosis = diagnosis;
         treatmentSummary = 'Standard treatment protocol administered. Patient stabilised.';
@@ -593,7 +614,7 @@ async function main() {
         const patient = await prisma.patient.create({
           data: {
             name, gender, nationalId, admissionDate,
-            wardId: ward.id, status: statusAtAdmission,
+            wardId: ward.id, status: 'admitted',
             diagnosis, symptoms, phone, bloodGroup,
             finalDiagnosis, treatmentSummary, outcome,
             dischargeDate, dischargeNotes, dischargedBy,
@@ -602,14 +623,13 @@ async function main() {
           },
         });
 
-        // Write the CAUSAL chain: admitted → [treatment] → (status)
         await prisma.statusLog.create({
           data: { patientId: patient.id, oldStatus: 'new', newStatus: 'admitted', changedBy: 'Sister Mutsa', timestamp: admissionDate },
         });
 
+        let treatmentDate = null;
         if (intermediateStatus === 'treatment') {
-          const treatmentDate = new Date(admissionDate);
-          treatmentDate.setHours(treatmentDate.getHours() + 4);
+          treatmentDate = clampAfter(new Date(admissionDate.getTime() + 4 * 3600000), admissionDate);
           await prisma.statusLog.create({
             data: { patientId: patient.id, oldStatus: 'admitted', newStatus: 'treatment', changedBy: 'Dr. James Mwale', timestamp: treatmentDate },
           });
@@ -620,33 +640,27 @@ async function main() {
             data: { patientId: patient.id, oldStatus: 'treatment', newStatus: 'discharged', changedBy: dischargedBy, timestamp: dischargeDate },
           });
         } else if (status === 'deceased') {
-          const deathDate = new Date(admissionDate);
-          deathDate.setDate(deathDate.getDate() + 1 + Math.floor(Math.random() * 10));
-          if (deathDate > new Date()) deathDate.setTime(new Date().getTime());
+          const deathDate = clampAfter(
+            new Date(admissionDate.getTime() + (1 + Math.floor(Math.random() * 10)) * 86400000),
+            treatmentDate || admissionDate
+          );
+
           await prisma.statusLog.create({
             data: { patientId: patient.id, oldStatus: 'treatment', newStatus: 'deceased', changedBy: 'Dr. James Mwale', timestamp: deathDate },
           });
           await prisma.patient.update({ where: { id: patient.id }, data: { updatedAt: deathDate } });
         }
 
-        await prisma.patient.update({
-          where: { id: patient.id },
-          data: { status },
-        });
-
+        await prisma.patient.update({ where: { id: patient.id }, data: { status } });
         patientIds.push(patient.id);
-        patCreated++;
-        if (patCreated % 300 === 0) console.log('  → ' + patCreated + ' / ' + TOTAL_PATIENTS);
       } catch (e) {
         console.error('  Skipped one patient:', e.message);
       }
     }
-    console.log('  ✓ Patients created: ' + patCreated);
+    console.log('  Patients created: ' + patientIds.length);
 
-    // ============================================================
-    // STEP 7: INVENTORY — every item referenced by tenders is pre-created
-    // ============================================================
-    console.log('📦 Creating inventory items...');
+    // INVENTORY
+    console.log('Creating inventory items...');
     const inventoryItems = [
       { name: 'Medical Gloves (Box)', quantity: 150, unit: 'boxes', category: 'PPE' },
       { name: 'Surgical Masks (Box)', quantity: 200, unit: 'boxes', category: 'PPE' },
@@ -683,39 +697,18 @@ async function main() {
     const inventoryByName = {};
     for (const item of inventoryItems) {
       const created = await prisma.inventoryItem.create({
-        data: {
-          name: item.name,
-          quantity: item.quantity,
-          unit: item.unit,
-          category: item.category,
-          lastReceived: new Date(),
-        },
+        data: { name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, lastReceived: new Date() },
       });
       inventoryByName[item.name] = created;
     }
-    console.log('  ✓ Created ' + inventoryItems.length + ' inventory items');
+    console.log('  Created ' + inventoryItems.length + ' inventory items');
 
-    // ============================================================
-    // STEP 8: TENDERS (60) — full causal chain
-    // ============================================================
-    // Funnel design (so every action on Procurement/Stores works):
-    //   8  pending, fresh (<7d)          — no ProcurementOrder
-    //  12  pending, aging (7–15d)        — no ProcurementOrder
-    //   8  pending, stalled (>15d)       — no ProcurementOrder ← the fires
-    //  12  awaiting_quotation            — no ProcurementOrder
-    //   10  ordered                      — HAVE ProcurementOrder (Stores can receive)
-    //   6   received                     — HAVE ProcurementOrder + ItemReceive + inventory incremented
-    //   4   in_storage                   — HAVE ProcurementOrder + ItemReceive + inventory incremented
-    // ============================================================
-    console.log('📋 Creating 60 tenders with full procurement chains...');
-
-    const allDepartments = ['Nurses','Medical','Mortuary','School of Nursing','School of Midwifery','Biomedical Equipment','Radiography','Catering','Security','Laundry','Health Information','Accounts','HR','Stores','Procurement','IT'];
+    // TENDERS
+    console.log('Creating 60 tenders with full procurement chains...');
+    const allDepartments = Object.keys(DEPT_WEIGHTS);
     const requesters = ['Sister Mutsa','Nurse Tatenda','Dr. James Mwale','HR Manager','Store Manager','Head Chef','Records Manager','Accountant'];
-
-    // Pick itemNames from inventory so itemName always matches an InventoryItem
     const itemNames = Object.keys(inventoryByName);
 
-    // Build the funnel plan
     const tenderPlan = [];
     for (let i = 0; i < 8; i++) tenderPlan.push({ stage: 'pending-fresh', daysAgo: Math.floor(Math.random() * 6) });
     for (let i = 0; i < 12; i++) tenderPlan.push({ stage: 'pending-aging', daysAgo: 7 + Math.floor(Math.random() * 8) });
@@ -724,154 +717,84 @@ async function main() {
     for (let i = 0; i < 10; i++) tenderPlan.push({ stage: 'ordered', daysAgo: 2 + Math.floor(Math.random() * 14) });
     for (let i = 0; i < 6; i++) tenderPlan.push({ stage: 'received', daysAgo: 7 + Math.floor(Math.random() * 14) });
     for (let i = 0; i < 4; i++) tenderPlan.push({ stage: 'in_storage', daysAgo: 15 + Math.floor(Math.random() * 20) });
-
-    // Shuffle so IDs aren't clustered by stage
     tenderPlan.sort(() => Math.random() - 0.5);
 
-    let tenderCount = 0;
     for (const plan of tenderPlan) {
       const dept = pick(allDepartments);
       const itemName = pick(itemNames);
       const qty = 5 + Math.floor(Math.random() * 100);
-      const createdAt = plan.daysAgo === 0 ? todayAtHour(8, 17) : randomDateWithinDays(plan.daysAgo, 8, 17);
+      const createdAt = plan.daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
       const requestingBy = pick(requesters);
 
       const orderRequest = await prisma.orderRequest.create({
         data: {
-          requestingDepartment: dept,
-          originatorDepartment: dept,
-          requestingBy,
-          itemName,
-          quantity: qty,
-          reason: 'Restock required',
-          status: 'pending',
-          category: inventoryByName[itemName].category,
-          urgency: pick(['normal', 'high', 'low']),
-          createdAt,
+          requestingDepartment: dept, originatorDepartment: dept, requestingBy, itemName, quantity: qty, reason: 'Restock required',
+          status: 'pending', category: inventoryByName[itemName].category, urgency: pick(['normal', 'high', 'low']), createdAt,
         },
       });
 
-      // Log the creation
       await prisma.orderRequestStatusLog.create({
-        data: {
-          orderRequestId: orderRequest.id,
-          oldStatus: 'created',
-          newStatus: 'pending',
-          changedBy: requestingBy,
-          notes: 'Order request created',
-          timestamp: createdAt,
-        },
+        data: { orderRequestId: orderRequest.id, oldStatus: 'created', newStatus: 'pending', changedBy: requestingBy, notes: 'Order request created', timestamp: createdAt },
       });
 
-      // Advance through the workflow
-      if (plan.stage === 'pending-fresh' || plan.stage === 'pending-aging' || plan.stage === 'pending-stalled') {
-        // Left pending. No further transitions.
-        tenderCount++;
-        continue;
-      }
+      if (plan.stage === 'pending-fresh' || plan.stage === 'pending-aging' || plan.stage === 'pending-stalled') continue;
 
-      // awaiting_quotation and beyond: transition from pending
       const awaitingDate = new Date(createdAt);
       awaitingDate.setHours(awaitingDate.getHours() + 24 + Math.floor(Math.random() * 48));
-      if (awaitingDate > new Date()) awaitingDate.setTime(new Date().getTime());
+      if (awaitingDate > NOW) awaitingDate.setTime(NOW.getTime());
 
-      await transitionOrder(
-        orderRequest.id, 'pending', 'awaiting_quotation', 'Procurement Officer',
-        'Requested quotes from suppliers', awaitingDate
-      );
+      await transitionOrder(orderRequest.id, 'pending', 'awaiting_quotation', 'Procurement Officer', 'Requested quotes from suppliers', awaitingDate);
+      if (plan.stage === 'awaiting') continue;
 
-      if (plan.stage === 'awaiting') {
-        tenderCount++;
-        continue;
-      }
-
-      // ordered and beyond: transition awaiting → ordered, create ProcurementOrder
       const orderedDate = new Date(awaitingDate);
       orderedDate.setHours(orderedDate.getHours() + 24 + Math.floor(Math.random() * 96));
-      if (orderedDate > new Date()) orderedDate.setTime(new Date().getTime());
+      if (orderedDate > NOW) orderedDate.setTime(NOW.getTime());
 
-      await transitionOrder(
-        orderRequest.id, 'awaiting_quotation', 'ordered', 'Procurement Officer',
-        'Approved and sent to supplier', orderedDate
-      );
+      await transitionOrder(orderRequest.id, 'awaiting_quotation', 'ordered', 'Procurement Officer', 'Approved and sent to supplier', orderedDate);
 
       const supplierName = pick(SUPPLIERS);
       const priceUsd = parseFloat((50 + Math.random() * 500).toFixed(2));
       const priceZwg = parseFloat((priceUsd * 25 + Math.random() * 2000).toFixed(2));
-      const expectedDeliveryDate = dateOffsetDays(Math.floor(Math.random() * 14) + 3);
+      // still-open orders expect delivery in the future; already-delivered ones can't
+      const expectedDeliveryDate = plan.stage === 'ordered'
+        ? dateOffsetDays(Math.floor(Math.random() * 14) + 3)
+        : clampAfter(new Date(orderedDate.getTime() + (3 + Math.floor(Math.random() * 5)) * 86400000), orderedDate);
 
       const procurementOrder = await prisma.procurementOrder.create({
         data: {
-          orderRequestId: orderRequest.id,
-          supplierName,
-          orderDate: orderedDate,
-          expectedDate: expectedDeliveryDate,
-          expectedDeliveryDate,
-          approvalNotes: 'Approved for procurement',
-          priceUsd,
-          priceZwg,
-          status: 'ordered',
+          orderRequestId: orderRequest.id, supplierName, orderDate: orderedDate, expectedDate: expectedDeliveryDate, expectedDeliveryDate,
+          approvalNotes: 'Approved for procurement', priceUsd, priceZwg, status: 'ordered',
         },
       });
 
-      if (plan.stage === 'ordered') {
-        tenderCount++;
-        continue;
-      }
+      if (plan.stage === 'ordered') continue;
 
-      // received / in_storage: create ItemReceive + increment inventory
       const receivedDate = new Date(orderedDate);
       receivedDate.setDate(receivedDate.getDate() + 2 + Math.floor(Math.random() * 5));
-      if (receivedDate > new Date()) receivedDate.setTime(new Date().getTime());
+      if (receivedDate > NOW) receivedDate.setTime(NOW.getTime());
 
       const inventoryItem = inventoryByName[itemName];
       await prisma.itemReceive.create({
-        data: {
-          procurementOrderId: procurementOrder.id,
-          inventoryItemId: inventoryItem.id,
-          quantityReceived: qty,
-          receivedBy: 'Store Manager',
-          receivedAt: receivedDate,
-          notes: 'Delivery received in good condition',
-        },
+        data: { procurementOrderId: procurementOrder.id, inventoryItemId: inventoryItem.id, quantityReceived: qty, receivedBy: 'Store Manager', receivedAt: receivedDate, notes: 'Delivery received in good condition' },
       });
 
       await prisma.inventoryItem.update({
-        where: { id: inventoryItem.id },
-        data: {
-          quantity: { increment: qty },
-          lastReceived: receivedDate,
-        },
+        where: { id: inventoryItem.id }, data: { quantity: { increment: qty }, lastReceived: receivedDate },
       });
 
-      await transitionOrder(
-        orderRequest.id, 'ordered', 'received', 'Store Manager',
-        'Items received into stores', receivedDate
-      );
+      await transitionOrder(orderRequest.id, 'ordered', 'received', 'Store Manager', 'Items received into stores', receivedDate);
+      if (plan.stage === 'received') continue;
 
-      if (plan.stage === 'received') {
-        tenderCount++;
-        continue;
-      }
-
-      // in_storage: transition received → in_storage
       const storageDate = new Date(receivedDate);
       storageDate.setDate(storageDate.getDate() + 1);
-      if (storageDate > new Date()) storageDate.setTime(new Date().getTime());
+      if (storageDate > NOW) storageDate.setTime(NOW.getTime());
 
-      await transitionOrder(
-        orderRequest.id, 'received', 'in_storage', 'Store Manager',
-        'Items shelved in stores', storageDate
-      );
-
-      tenderCount++;
+      await transitionOrder(orderRequest.id, 'received', 'in_storage', 'Store Manager', 'Items shelved in stores', storageDate);
     }
-    console.log('  ✓ Created ' + tenderCount + ' tenders with full procurement chains');
+    console.log('  Created 60 tenders with full procurement chains');
 
-    // ============================================================
-    // STEP 9: CASH FLOW (200 records over 30 days)
-    // ============================================================
-    console.log('💰 Creating 200 cash flow records...');
+    // CASH FLOW
+    console.log('Creating 200 cash flow records...');
     const cashFlowSamples = [
       { type: 'in', currency: 'USD', amount: 1500, source: 'OPD Fees', reason: 'Morning consultations' },
       { type: 'in', currency: 'ZWG', amount: 20000, source: 'OPD Fees', reason: 'Morning consultations' },
@@ -885,266 +808,198 @@ async function main() {
 
     for (let i = 0; i < 200; i++) {
       const sample = pick(cashFlowSamples);
-      const daysAgo = Math.floor(Math.random() * 30);
-      const date = daysAgo === 0 ? todayAtHour(8, 17) : randomDateWithinDays(daysAgo, 8, 17);
-
+      const date = randomDate(START_DATE, NOW, 8, 17);
       await prisma.cashFlow.create({
-        data: {
-          date,
-          type: sample.type,
-          currency: sample.currency,
-          amount: sample.amount * (0.8 + Math.random() * 0.4),
-          source: sample.source,
-          reason: sample.reason,
-          addedBy: 'Accountant',
-        },
+        data: { date, type: sample.type, currency: sample.currency, amount: sample.amount * (0.8 + Math.random() * 0.4), source: sample.source, reason: sample.reason, addedBy: 'Accountant' },
       });
     }
-    console.log('  ✓ Created 200 cash flow records (30 days)');
+    console.log('  Created 200 cash flow records');
 
-    // ============================================================
-    // STEP 10: PROJECTS (40, with real spread across statuses)
-    // ============================================================
-    console.log('🎯 Creating 40 projects with real spread...');
+    // PROJECTS
+    console.log('Creating 38 projects with real spread...');
     const projectTemplates = [
-      // Pending — blocked with reason, some >14d
-      { name: 'CCTV installation - Phase 2', description: 'Install 12 new CCTV cameras covering main corridor, pharmacy, and maternity ward.', department: 'IT', head: 'IT Manager', status: 'pending', blockedDays: 15, obstacle: 'Awaiting supplier approval for equipment quote' },
-      { name: 'Patient ID card system upgrade', description: 'Roll out new patient ID card system with barcodes.', department: 'Nurses', head: 'Sister Mutsa', status: 'pending', blockedDays: 20, obstacle: 'Awaiting Ministry of Health data standards sign-off' },
-      { name: 'Ward C refurbishment', description: 'Convert disused Ward C into 12-bed isolation unit.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'pending', blockedDays: 30, obstacle: 'Budget allocation pending Ministry approval' },
-      { name: 'MRI machine installation', description: 'Install new MRI machine in Radiology, requires structural work.', department: 'Radiography', head: 'Radiographer', status: 'pending', blockedDays: 8, obstacle: 'Awaiting structural engineer report' },
-      { name: 'Electronic medical records system', description: 'Deploy EMR across all wards.', department: 'Health Information', head: 'Records Manager', status: 'pending', blockedDays: 12, obstacle: 'Vendor contract under legal review' },
-      { name: 'Nurses call system', description: 'Install patient call buttons in all ward beds.', department: 'Nurses', head: 'Sister Mutsa', status: 'pending', blockedDays: 22, obstacle: 'Awaiting supplier delivery of 200 units' },
-      { name: 'Pharmacy cold chain upgrade', description: 'Upgrade refrigeration for vaccine storage.', department: 'Stores', head: 'Store Manager', status: 'pending', blockedDays: 5, obstacle: 'Awaiting quotation from three suppliers' },
-      { name: 'Kitchen deep freezer', description: 'Install 500L deep freezer for catering.', department: 'Catering', head: 'Head Chef', status: 'pending', blockedDays: 3, obstacle: 'Awaiting delivery scheduling' },
-      // Ongoing
-      { name: 'Ward A painting and repairs', description: 'Repaint Ward A walls, replace broken beds.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
-      { name: 'Staff wellness programme', description: 'Quarterly wellness check-ups and counselling.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
-      { name: 'Radiology equipment servicing', description: 'Annual servicing of X-ray, CT, MRI, ultrasound.', department: 'Radiography', head: 'Radiographer', status: 'ongoing' },
-      { name: 'Medical records digitisation', description: 'Scan and digitise 5 years of paper records.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
-      { name: 'Security gate access control', description: 'Replace manual gate logs with electronic access.', department: 'Security', head: 'Security Supervisor', status: 'ongoing' },
-      { name: 'ICU ventilator maintenance', description: 'Preventive maintenance of ICU ventilators.', department: 'Biomedical Equipment', head: 'Biomedical Engineer', status: 'ongoing' },
-      { name: 'Nurses training - infection control', description: 'Refresher training on infection control.', department: 'School of Nursing', head: 'Principal Tutor', status: 'ongoing' },
-      { name: 'Catering kitchen renovation', description: 'New stoves, extractor fans, workspace redesign.', department: 'Catering', head: 'Head Chef', status: 'ongoing' },
+      { name: 'CCTV installation - Phase 2', description: 'Install 12 new CCTV cameras.', department: 'IT', head: 'IT Manager', status: 'pending', blockedDays: 15, obstacle: 'Awaiting supplier approval' },
+      { name: 'Patient ID card system upgrade', description: 'Roll out new patient ID card system.', department: 'Nurses', head: 'Sister Mutsa', status: 'pending', blockedDays: 20, obstacle: 'Awaiting Ministry sign-off' },
+      { name: 'Ward C refurbishment', description: 'Convert disused Ward C.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'pending', blockedDays: 30, obstacle: 'Budget allocation pending' },
+      { name: 'MRI machine installation', description: 'Install new MRI machine.', department: 'Radiography', head: 'Radiographer', status: 'pending', blockedDays: 8, obstacle: 'Awaiting engineer report' },
+      { name: 'Electronic medical records', description: 'Deploy EMR across all wards.', department: 'Health Information', head: 'Records Manager', status: 'pending', blockedDays: 12, obstacle: 'Vendor contract review' },
+      { name: 'Nurses call system', description: 'Install patient call buttons.', department: 'Nurses', head: 'Sister Mutsa', status: 'pending', blockedDays: 22, obstacle: 'Awaiting supplier delivery' },
+      { name: 'Pharmacy cold chain upgrade', description: 'Upgrade refrigeration.', department: 'Stores', head: 'Store Manager', status: 'pending', blockedDays: 5, obstacle: 'Awaiting quotations' },
+      { name: 'Kitchen deep freezer', description: 'Install 500L deep freezer.', department: 'Catering', head: 'Head Chef', status: 'pending', blockedDays: 3, obstacle: 'Delivery scheduling' },
+      { name: 'Ward A painting and repairs', description: 'Repaint Ward A walls.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
+      { name: 'Staff wellness programme', description: 'Quarterly wellness check-ups.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
+      { name: 'Radiology equipment servicing', description: 'Annual servicing of X-ray.', department: 'Radiography', head: 'Radiographer', status: 'ongoing' },
+      { name: 'Medical records digitisation', description: 'Scan 5 years of records.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
+      { name: 'Security gate access control', description: 'Replace manual gate logs.', department: 'Security', head: 'Security Supervisor', status: 'ongoing' },
+      { name: 'ICU ventilator maintenance', description: 'Preventive maintenance.', department: 'Biomedical Equipment', head: 'Biomedical Engineer', status: 'ongoing' },
+      { name: 'Nurses infection control training', description: 'Refresher training.', department: 'School of Nursing', head: 'Principal Tutor', status: 'ongoing' },
+      { name: 'Catering kitchen renovation', description: 'New stoves, workspace redesign.', department: 'Catering', head: 'Head Chef', status: 'ongoing' },
       { name: 'Mortuary cold storage upgrade', description: 'Upgrade refrigeration units.', department: 'Mortuary', head: 'Mortuary Supervisor', status: 'ongoing' },
-      { name: 'IT network switch replacement', description: 'Replace aging network switches.', department: 'IT', head: 'IT Manager', status: 'ongoing' },
-      { name: 'Ward B bed replacement', description: 'Replace 20 old beds in Ward B.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
-      { name: 'Midwifery simulation lab upgrade', description: 'New birthing simulators.', department: 'School of Midwifery', head: 'Midwifery Tutor', status: 'ongoing' },
-      { name: 'Laundry equipment upgrade', description: 'New industrial washing machines.', department: 'Laundry', head: 'Laundry Supervisor', status: 'ongoing' },
-      { name: 'Patient records audit', description: 'Audit patient records for completeness.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
+      { name: 'IT network switch replacement', description: 'Replace aging switches.', department: 'IT', head: 'IT Manager', status: 'ongoing' },
+      { name: 'Ward B bed replacement', description: 'Replace 20 old beds.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
+      { name: 'Midwifery simulation lab', description: 'New birthing simulators.', department: 'School of Midwifery', head: 'Midwifery Tutor', status: 'ongoing' },
+      { name: 'Laundry equipment upgrade', description: 'New washing machines.', department: 'Laundry', head: 'Laundry Supervisor', status: 'ongoing' },
+      { name: 'Patient records audit', description: 'Audit patient records.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
       { name: 'Cafeteria renovation', description: 'Expand staff cafeteria.', department: 'Catering', head: 'Head Chef', status: 'ongoing' },
-      { name: 'IT helpdesk system', description: 'Deploy ticketing system for IT requests.', department: 'IT', head: 'IT Manager', status: 'ongoing' },
+      { name: 'IT helpdesk system', description: 'Deploy ticketing system.', department: 'IT', head: 'IT Manager', status: 'ongoing' },
       { name: 'Radiology waiting room upgrade', description: 'Renovate waiting room.', department: 'Radiography', head: 'Radiographer', status: 'ongoing' },
-      { name: 'HR records digitisation', description: 'Digitise all HR staff files.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
-      { name: 'Ward A bathroom renovation', description: 'Replace bathroom fixtures in Ward A.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
-      { name: 'Nurse scheduling system', description: 'Deploy automated nurse scheduling.', department: 'Nurses', head: 'Sister Mutsa', status: 'ongoing' },
-      { name: 'Ambulance fleet servicing', description: 'Service all 4 hospital ambulances.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
-      { name: 'Waste management contract renewal', description: 'Renew medical waste disposal contract.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
-      { name: 'Pharmacy dispensing software', description: 'Deploy pharmacy dispensing system.', department: 'Stores', head: 'Store Manager', status: 'ongoing' },
-      { name: 'Staff uniform replacement', description: 'Order new uniforms for all staff.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
-      { name: 'X-Ray room lead-lining', description: 'Re-line X-Ray room walls with lead.', department: 'Radiography', head: 'Radiographer', status: 'ongoing' },
-      // Completed
-      { name: 'Laundry linen replacement', description: 'Replace 200 sets of worn bed linen.', department: 'Laundry', head: 'Laundry Supervisor', status: 'completed' },
-      { name: 'Accounts audit readiness', description: 'Prepare finance records for annual audit.', department: 'Accounts', head: 'Accountant', status: 'completed' },
-      { name: 'Emergency generator servicing', description: 'Full service of backup generators.', department: 'Biomedical Equipment', head: 'Equipment Officer', status: 'completed' },
-      { name: 'Pharmacy stock reconciliation', description: 'Full physical inventory count.', department: 'Stores', head: 'Store Manager', status: 'completed' },
-      { name: 'Security guard training', description: 'Refresher training on emergency protocols.', department: 'Security', head: 'Security Supervisor', status: 'completed' },
+      { name: 'HR records digitisation', description: 'Digitise staff files.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
+      { name: 'Ward A bathroom renovation', description: 'Replace fixtures.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
+      { name: 'Nurse scheduling system', description: 'Deploy automated scheduling.', department: 'Nurses', head: 'Sister Mutsa', status: 'ongoing' },
+      { name: 'Ambulance fleet servicing', description: 'Service 4 ambulances.', department: 'Biomedical Equipment', head: 'Maintenance Supervisor', status: 'ongoing' },
+      { name: 'Waste management renewal', description: 'Renew waste contract.', department: 'Health Information', head: 'Records Manager', status: 'ongoing' },
+      { name: 'Pharmacy dispensing software', description: 'Deploy dispensing system.', department: 'Stores', head: 'Store Manager', status: 'ongoing' },
+      { name: 'Staff uniform replacement', description: 'Order new uniforms.', department: 'HR', head: 'HR Manager', status: 'ongoing' },
+      { name: 'X-Ray room lead-lining', description: 'Re-line X-Ray room.', department: 'Radiography', head: 'Radiographer', status: 'ongoing' },
+      { name: 'Laundry linen replacement', description: 'Replace 200 sets.', department: 'Laundry', head: 'Laundry Supervisor', status: 'completed' },
+      { name: 'Accounts audit readiness', description: 'Prepare records.', department: 'Accounts', head: 'Accountant', status: 'completed' },
+      { name: 'Emergency generator servicing', description: 'Full service.', department: 'Biomedical Equipment', head: 'Equipment Officer', status: 'completed' },
+      { name: 'Pharmacy stock reconciliation', description: 'Physical inventory count.', department: 'Stores', head: 'Store Manager', status: 'completed' },
+      { name: 'Security guard training', description: 'Refresher training.', department: 'Security', head: 'Security Supervisor', status: 'completed' },
     ];
 
-    let projectCount = 0;
     for (const p of projectTemplates) {
-      const startDate = dateOffsetDays(-60 - Math.floor(Math.random() * 30));
+      const startDate = randomDate(START_DATE, NOW);
       const targetDate = dateOffsetDays(15 + Math.floor(Math.random() * 60));
-
-      // Determine how stale this project should be
       let lastUpdateDaysAgo;
-      if (p.status === 'pending') {
-        lastUpdateDaysAgo = p.blockedDays || 5;
-      } else if (p.status === 'completed') {
-        lastUpdateDaysAgo = 5 + Math.floor(Math.random() * 25);  // 5-30 days ago
-      } else {
-        // ongoing — spread 0-21 days so some are stale, some fresh
-        lastUpdateDaysAgo = Math.floor(Math.random() * 22);
-      }
+      if (p.status === 'pending') lastUpdateDaysAgo = p.blockedDays || 5;
+      else if (p.status === 'completed') lastUpdateDaysAgo = 5 + Math.floor(Math.random() * 25);
+      else lastUpdateDaysAgo = Math.floor(Math.random() * 22);
 
       const lastUpdateDate = dateOffsetDays(-lastUpdateDaysAgo);
 
       const project = await prisma.project.create({
         data: {
-          name: p.name,
-          description: p.description,
-          department: p.department,
-          projectHead: p.head,
-          status: p.status,
-          startDate,
-          targetDate,
-          obstacleReason: p.status === 'pending' ? (p.obstacle || 'Awaiting resolution') : null,
-          createdBy: p.head,
-          createdAt: startDate,
-          updatedAt: lastUpdateDate,
+          name: p.name, description: p.description, department: p.department, projectHead: p.head,
+          status: p.status, startDate, targetDate, obstacleReason: p.status === 'pending' ? (p.obstacle || 'Awaiting resolution') : null,
+          createdBy: p.head, createdAt: startDate, updatedAt: lastUpdateDate,
         },
       });
 
-      // Write a causal chain of ProjectUpdate rows
-      // 1. Creation update
       await prisma.projectUpdate.create({
-        data: {
-          projectId: project.id,
-          note: 'Project created and assigned to ' + p.head,
-          statusAtUpdate: 'ongoing',
-          actionTaken: 'Initial scoping',
-          updatedBy: p.head,
-          timestamp: startDate,
-        },
+        data: { projectId: project.id, note: 'Project created and assigned to ' + p.head, statusAtUpdate: 'ongoing', actionTaken: 'Initial scoping', updatedBy: p.head, timestamp: startDate },
       });
 
-      // 2. Status update (whatever it currently is)
       if (p.status === 'pending') {
         await prisma.projectUpdate.create({
-          data: {
-            projectId: project.id,
-            note: 'Blocked: ' + (p.obstacle || 'Awaiting resolution'),
-            statusAtUpdate: 'pending',
-            obstacleReason: p.obstacle || 'Awaiting resolution',
-            actionTaken: 'Escalated to management for resolution',
-            updatedBy: p.head,
-            timestamp: lastUpdateDate,
-          },
+          data: { projectId: project.id, note: 'Blocked: ' + (p.obstacle || 'Awaiting resolution'), statusAtUpdate: 'pending', obstacleReason: p.obstacle || 'Awaiting resolution', actionTaken: 'Escalated to management', updatedBy: p.head, timestamp: lastUpdateDate },
         });
       } else if (p.status === 'completed') {
         await prisma.projectUpdate.create({
-          data: {
-            projectId: project.id,
-            note: 'Project completed successfully.',
-            statusAtUpdate: 'completed',
-            actionTaken: 'Final handover and documentation completed',
-            updatedBy: p.head,
-            timestamp: lastUpdateDate,
-          },
+          data: { projectId: project.id, note: 'Project completed successfully.', statusAtUpdate: 'completed', actionTaken: 'Final handover completed', updatedBy: p.head, timestamp: lastUpdateDate },
         });
       } else {
         await prisma.projectUpdate.create({
-          data: {
-            projectId: project.id,
-            note: 'Progress update: on track',
-            statusAtUpdate: 'ongoing',
-            actionTaken: 'Continued work per plan',
-            updatedBy: p.head,
-            timestamp: lastUpdateDate,
-          },
+          data: { projectId: project.id, note: 'Progress update: on track', statusAtUpdate: 'ongoing', actionTaken: 'Continued work', updatedBy: p.head, timestamp: lastUpdateDate },
         });
       }
-
-      projectCount++;
     }
-    console.log('  ✓ Created ' + projectCount + ' projects with causal update chains');
+    console.log('  Created 38 projects');
 
-    // ============================================================
-    // STEP 11: DISCIPLINARY CASES (60, with causal status logs)
-    // ============================================================
-    console.log('⚖️  Creating 60 disciplinary cases...');
+    // DISCIPLINARY
+    console.log('Creating 60 disciplinary cases...');
     const sampleEmployeeIds = empIds.slice(0, 500);
+    const discYear = new Date().getFullYear();
+    let discSeq = 1;
 
-    if (sampleEmployeeIds.length > 0) {
-      const discYear = new Date().getFullYear();
-      let discSeq = 1;
+    for (let i = 0; i < 60; i++) {
+      const employeeId = pick(sampleEmployeeIds);
+      const offenseType = pick(DISCIPLINARY_OFFENSES);
+      const description = pick(DISCIPLINARY_DESCRIPTIONS[offenseType] || DISCIPLINARY_DESCRIPTIONS.Other);
+      const daysAgo = Math.floor(Math.random() * 90);
+      let status = pickDisciplinaryStatus(daysAgo);
+      const reportedDate = daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
 
-      for (let i = 0; i < 60; i++) {
-        const employeeId = pick(sampleEmployeeIds);
-        const offenseType = pick(DISCIPLINARY_OFFENSES);
-        const description = pick(DISCIPLINARY_DESCRIPTIONS[offenseType] || DISCIPLINARY_DESCRIPTIONS.Other);
+      // status can't run ahead of the clock
+      const investigationDate = new Date(reportedDate.getTime() + 2 * 86400000);
+      const closeDate = new Date(reportedDate.getTime() + 5 * 86400000);
+      if ((status === 'resolved' || status === 'dismissed') && closeDate > NOW) status = 'under_investigation';
+      if (status === 'under_investigation' && investigationDate > NOW) status = 'open';
 
-        const daysAgo = Math.floor(Math.random() * 90);
-        const status = pickDisciplinaryStatus(daysAgo);
-        const reportedDate = daysAgo === 0 ? todayAtHour(8, 17) : randomDateWithinDays(daysAgo, 8, 17);
+      const caseNumber = 'DISC-' + discYear + '-' + String(discSeq).padStart(4, '0');
+      discSeq++;
 
-        const caseNumber = 'DISC-' + discYear + '-' + String(discSeq).padStart(4, '0');
-        discSeq++;
+      const closedBy = (status === 'resolved' || status === 'dismissed') ? 'HR Manager' : null;
+      const closedDate = closedBy ? closeDate : null;
 
-        const closedBy = (status === 'resolved' || status === 'dismissed') ? 'HR Manager' : null;
-        const closedDate = closedBy ? new Date(reportedDate.getTime() + 5 * 86400000) : null;
+      const record = await prisma.disciplinaryCase.create({
+        data: {
+          caseNumber, employeeId, offenseType, description, reportedBy: pick(['Ward Supervisor','Senior Nurse','Department Head','Shift Coordinator','Colleague']),
+          reportedDate, witnesses: pick([null, 'Sister Mutsa', 'Nurse Tatenda', 'Dr. Mwale']), status: 'open',
+          actionTaken: status === 'resolved' ? pick(['Verbal warning','Written warning','Suspension']) : null,
+          outcome: status === 'resolved' ? pick(DISCIPLINARY_OUTCOMES) : null, closedBy, closedDate,
+        },
+      });
 
-        const record = await prisma.disciplinaryCase.create({
-          data: {
-            caseNumber,
-            employeeId,
-            offenseType,
-            description,
-            reportedBy: pick(['Ward Supervisor','Senior Nurse','Department Head','Shift Coordinator','Colleague']),
-            reportedDate,
-            witnesses: pick([null, 'Sister Mutsa', 'Nurse Tatenda', 'Dr. Mwale']),
-            status: 'open',
-            actionTaken: status === 'resolved' ? pick(['Verbal warning','Written warning','Suspension']) : null,
-            outcome: status === 'resolved' ? pick(DISCIPLINARY_OUTCOMES) : null,
-            closedBy,
-            closedDate,
-          },
-        });
+      await prisma.disciplinaryStatusLog.create({
+        data: { caseId: record.id, oldStatus: 'new', newStatus: 'open', changedBy: 'HR Manager', notes: 'Case filed', timestamp: reportedDate },
+      });
 
-        // CAUSAL chain
+      if (status === 'under_investigation') {
         await prisma.disciplinaryStatusLog.create({
-          data: { caseId: record.id, oldStatus: 'new', newStatus: 'open', changedBy: 'HR Manager', notes: 'Case filed', timestamp: reportedDate },
+          data: { caseId: record.id, oldStatus: 'open', newStatus: 'under_investigation', changedBy: 'HR Manager', notes: 'Investigation opened', timestamp: investigationDate },
         });
-
-        if (status === 'under_investigation') {
-          await prisma.disciplinaryStatusLog.create({
-            data: { caseId: record.id, oldStatus: 'open', newStatus: 'under_investigation', changedBy: 'HR Manager', notes: 'Investigation opened', timestamp: new Date(reportedDate.getTime() + 2 * 86400000) },
-          });
-        } else if (status === 'resolved' || status === 'dismissed') {
-          await prisma.disciplinaryStatusLog.create({
-            data: { caseId: record.id, oldStatus: 'open', newStatus: 'under_investigation', changedBy: 'HR Manager', notes: 'Investigation opened', timestamp: new Date(reportedDate.getTime() + 2 * 86400000) },
-          });
-          await prisma.disciplinaryStatusLog.create({
-            data: { caseId: record.id, oldStatus: 'under_investigation', newStatus: status, changedBy: 'HR Manager', notes: 'Case concluded', timestamp: closedDate },
-          });
-        }
-
-        // Set the actual current status last
-        await prisma.disciplinaryCase.update({
-          where: { id: record.id },
-          data: { status },
+      } else if (status === 'resolved' || status === 'dismissed') {
+        await prisma.disciplinaryStatusLog.create({
+          data: { caseId: record.id, oldStatus: 'open', newStatus: 'under_investigation', changedBy: 'HR Manager', notes: 'Investigation opened', timestamp: investigationDate },
+        });
+        await prisma.disciplinaryStatusLog.create({
+          data: { caseId: record.id, oldStatus: 'under_investigation', newStatus: status, changedBy: 'HR Manager', notes: 'Case concluded', timestamp: closedDate },
         });
       }
-    }
-    console.log('  ✓ Created 60 disciplinary cases with causal status logs');
 
-    // ============================================================
-    // STEP 12: ESTABLISHMENT TARGETS (matched to dept weights)
-    // ============================================================
-    console.log('📊 Creating establishment targets...');
+      await prisma.disciplinaryCase.update({ where: { id: record.id }, data: { status } });
+    }
+    console.log('  Created 60 disciplinary cases');
+
+    // ESTABLISHMENT TARGETS - realistic values
+    // 1 below target (Nurses -4), 1 above target (Medical +10), 10 adequate
+    // 4 departments have no target (IT, Procurement, Stores, HR)
+    console.log('Creating establishment targets...');
     const establishmentTargets = [
-      { department: 'Nurses', minHeadcount: 150, maxHeadcount: 220 },
-      { department: 'Medical', minHeadcount: 45, maxHeadcount: 80 },
-      { department: 'Mortuary', minHeadcount: 5, maxHeadcount: 12 },
-      { department: 'School of Nursing', minHeadcount: 10, maxHeadcount: 20 },
-      { department: 'School of Midwifery', minHeadcount: 8, maxHeadcount: 18 },
-      { department: 'Biomedical Equipment', minHeadcount: 6, maxHeadcount: 14 },
-      { department: 'Radiography', minHeadcount: 10, maxHeadcount: 20 },
-      { department: 'Catering', minHeadcount: 15, maxHeadcount: 30 },
-      { department: 'Security', minHeadcount: 10, maxHeadcount: 22 },
-      { department: 'Laundry', minHeadcount: 8, maxHeadcount: 18 },
-      { department: 'Health Information', minHeadcount: 5, maxHeadcount: 12 },
-      { department: 'Accounts', minHeadcount: 4, maxHeadcount: 10 },
+      { department: 'Nurses',              minHeadcount: 420, maxHeadcount: 500 },
+      { department: 'Medical',             minHeadcount: 130, maxHeadcount: 140 },
+      { department: 'Catering',            minHeadcount: 45,  maxHeadcount: 60 },
+      { department: 'Radiography',         minHeadcount: 35,  maxHeadcount: 48 },
+      { department: 'Security',            minHeadcount: 35,  maxHeadcount: 48 },
+      { department: 'Laundry',             minHeadcount: 25,  maxHeadcount: 40 },
+      { department: 'School of Nursing',   minHeadcount: 30,  maxHeadcount: 40 },
+      { department: 'School of Midwifery', minHeadcount: 30,  maxHeadcount: 42 },
+      { department: 'Biomedical Equipment',minHeadcount: 8,   maxHeadcount: 12 },
+      { department: 'Health Information',  minHeadcount: 6,   maxHeadcount: 10 },
+      { department: 'Accounts',            minHeadcount: 4,   maxHeadcount: 8 },
+      { department: 'Mortuary',            minHeadcount: 5,   maxHeadcount: 10 },
     ];
     for (const t of establishmentTargets) {
       await prisma.establishmentTarget.create({ data: t });
     }
-    console.log('  ✓ Created ' + establishmentTargets.length + ' establishment targets');
+    console.log('  Created ' + establishmentTargets.length + ' establishment targets');
+    console.log('  (No targets set for: IT, Procurement, Stores, HR)');
 
-    // ============================================================
-    // STEP 13: EMPLOYEE MOVEMENTS (40, updating employee dept)
-    // ============================================================
-    console.log('🔄 Creating 40 employee movements (with department updates)...');
+    // EMPLOYEE MOVEMENTS - respread across time, plausible pairs
+    console.log('Creating 40 employee movements...');
     const sampleEmployeesForMovement = await prisma.employee.findMany({
-      select: { id: true, department: true, wardId: true, hireDate: true },
+      select: { id: true, department: true, wardId: true, hireDate: true, status: true },
       take: 200,
     });
 
-    const RESIGNATION_REASONS = ['Better opportunity elsewhere','Relocation','Health reasons','Family reasons','Further studies','Salary dissatisfaction'];
+    const RESIGNATION_REASONS = ['Better opportunity','Relocation','Health reasons','Family reasons','Further studies','Salary dissatisfaction'];
 
-    for (let i = 0; i < 40; i++) {
+    // Movement timing spread: 6 today, 4 yesterday, 10 last 7 days, 20 last 30 days
+    const movementPlan = [];
+    for (let i = 0; i < 6; i++) movementPlan.push({ daysAgo: 0 });
+    for (let i = 0; i < 4; i++) movementPlan.push({ daysAgo: 1 });
+    for (let i = 0; i < 10; i++) movementPlan.push({ daysAgo: 2 + Math.floor(Math.random() * 5) });
+    for (let i = 0; i < 20; i++) movementPlan.push({ daysAgo: 8 + Math.floor(Math.random() * 22) });
+    // Total 40 movements, spread realistically across time
+
+    let transfersMade = 0;
+    let retirementsMade = 0;
+    let resignationsMade = 0;
+
+    for (const plan of movementPlan) {
       const emp = pick(sampleEmployeesForMovement);
-      const daysAgo = Math.floor(Math.random() * 90);
-      const date = daysAgo === 0 ? todayAtHour(8, 17) : randomDateWithinDays(daysAgo, 8, 17);
+      const date = plan.daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
 
       const typeRoll = Math.random();
       let movementData = {
@@ -1155,33 +1010,63 @@ async function main() {
       };
 
       if (typeRoll < 0.4) {
-        // Transfer — update employee's department to match
-        const toDepartment = pick(Object.keys(DEPT_WEIGHTS));
-        movementData.movementType = 'transfer';
-        movementData.fromDepartment = emp.department;
-        movementData.fromWardId = emp.wardId;
-        movementData.toDepartment = toDepartment;
-        movementData.reason = 'Operational requirement';
+        // TRANSFER - plausible pair only
+        const pair = pickTransferPair(emp.department);
+        if (!pair) {
+          // No plausible transfer target for this department - skip as resignation instead
+          const lastDay = new Date(date);
+          lastDay.setDate(lastDay.getDate() + 30);
+          movementData.movementType = 'resignation';
+          movementData.resignationDate = date;
+          movementData.lastWorkingDay = lastDay;
+          movementData.noticePeriodDays = 30;
+          movementData.reason = pick(RESIGNATION_REASONS);
+          movementData.exitInterviewDone = Math.random() < 0.6;
+          movementData.eligibleForRehire = Math.random() < 0.7;
+          resignationsMade++;
+        } else {
+          const toDepartment = pair[1];
+          movementData.movementType = 'transfer';
+          movementData.fromDepartment = emp.department;
+          movementData.fromWardId = emp.wardId;
+          movementData.toDepartment = toDepartment;
+          movementData.reason = 'Operational requirement';
 
-        if (daysAgo < 30) {
-          await prisma.employee.update({
-            where: { id: emp.id },
-            data: { department: toDepartment, wardId: null },
-          });
+          if (plan.daysAgo < 30 && emp.status === 'active') {
+            await prisma.employee.update({
+              where: { id: emp.id },
+              data: { department: toDepartment, wardId: null },
+            });
+          }
+          transfersMade++;
         }
       } else if (typeRoll < 0.7) {
-        // Retirement
-        movementData.movementType = 'retirement';
-        movementData.plannedDate = date;
-        movementData.actualDate = date;
-        movementData.yearsOfService = Math.floor(5 + Math.random() * 30);
-        movementData.pensionNotes = 'Standard pension arrangement';
+        // RETIREMENT - only for employees hired >5 years ago
+        const yearsOfService = Math.floor((NOW - emp.hireDate) / (365.25 * 86400000));
+        if (yearsOfService < 5) {
+          // Not eligible - convert to resignation
+          const lastDay = new Date(date);
+          lastDay.setDate(lastDay.getDate() + 30);
+          movementData.movementType = 'resignation';
+          movementData.resignationDate = date;
+          movementData.lastWorkingDay = lastDay;
+          movementData.noticePeriodDays = 30;
+          movementData.reason = pick(RESIGNATION_REASONS);
+          resignationsMade++;
+        } else {
+          movementData.movementType = 'retirement';
+          movementData.plannedDate = date;
+          movementData.actualDate = date;
+          movementData.yearsOfService = yearsOfService;
+          movementData.pensionNotes = 'Standard pension arrangement';
 
-        if (daysAgo < 30) {
-          await transitionEmployee(emp.id, 'active', 'terminated', 'HR Manager', date);
+          if (plan.daysAgo < 30 && emp.status === 'active') {
+            await transitionEmployee(emp.id, 'active', 'terminated', 'HR Manager', date);
+          }
+          retirementsMade++;
         }
       } else {
-        // Resignation
+        // RESIGNATION
         movementData.movementType = 'resignation';
         movementData.resignationDate = date;
         const lastDay = new Date(date);
@@ -1192,380 +1077,281 @@ async function main() {
         movementData.exitInterviewDone = Math.random() < 0.6;
         movementData.eligibleForRehire = Math.random() < 0.7;
 
-        if (lastDay <= new Date()) {
+        if (lastDay <= NOW && emp.status === 'active') {
           await transitionEmployee(emp.id, 'active', 'terminated', 'HR Manager', lastDay);
         }
+        resignationsMade++;
       }
 
       await prisma.employeeMovement.create({ data: movementData });
     }
-    console.log('  ✓ Created 40 employee movements');
+    console.log('  Created 40 movements: ' + transfersMade + ' transfers, ' + retirementsMade + ' retirements, ' + resignationsMade + ' resignations');
 
-    // ============================================================
-    // STEP 14: SECURITY INCIDENTS (30) + Gate Logs (40)
-    // ============================================================
-    console.log('🔒 Creating 30 security incidents...');
+    // SECURITY INCIDENTS
+    console.log('Creating security incidents and gate logs...');
     const incidentTypes = ['Theft', 'Trespassing', 'Patient Wandering', 'Equipment Damage', 'Assault', 'Fire', 'Other'];
     const locations = ['Ward A', 'Ward B', 'ICU', 'Main Gate', 'Pharmacy', 'Parking Lot', 'Maternity'];
-
     for (let i = 0; i < 30; i++) {
-      const daysAgo = Math.floor(Math.random() * 30);
       const isOpen = i < 8;
-
       await prisma.securityIncident.create({
         data: {
-          type: pick(incidentTypes),
-          location: pick(locations),
-          description: 'Incident reported and logged by security staff.',
-          severity: pick(['low', 'medium', 'high']),
-          reportedBy: 'Security Supervisor',
-          status: isOpen ? 'open' : pick(['under_investigation', 'resolved']),
-          createdAt: daysAgo === 0 ? todayAtHour(6, 22) : randomDateWithinDays(daysAgo, 6, 22),
+          type: pick(incidentTypes), location: pick(locations), description: 'Incident reported.',
+          severity: pick(['low', 'medium', 'high']), reportedBy: 'Security Supervisor',
+          status: isOpen ? 'open' : pick(['under_investigation', 'resolved']), createdAt: randomDate(START_DATE, NOW, 6, 22),
         }
       });
     }
-    console.log('  ✓ Created 30 incidents (8 open)');
-
     for (let i = 0; i < 40; i++) {
-      const daysAgo = Math.floor(Math.random() * 7);
-      const timeIn = daysAgo === 0 ? todayAtHour(8, 18) : randomDateWithinDays(daysAgo, 8, 18);
+      const timeIn = randomDate(START_DATE, NOW, 8, 18);
       const hasLeft = Math.random() < 0.7;
       let timeOut = null;
       if (hasLeft) {
-        const tOut = new Date(timeIn);
-        tOut.setHours(tOut.getHours() + 1 + Math.floor(Math.random() * 4));
-        timeOut = tOut;
+        const tOut = new Date(timeIn); tOut.setHours(tOut.getHours() + 1 + Math.floor(Math.random() * 4));
+        // exit hasn't happened yet -> still inside
+        timeOut = tOut <= NOW ? tOut : null;
       }
-
       await prisma.gateLog.create({
-        data: {
-          name: makeName(pick(['M','F'])),
-          idNumber: generateNationalId(),
-          purpose: pick(['Visiting patient', 'Delivery', 'Meeting', 'Maintenance', 'Interview']),
-          timeIn,
-          timeOut,
-          loggedBy: 'Security Supervisor',
-        }
+        data: { name: makeName(pick(['M','F'])), idNumber: generateNationalId(), purpose: pick(['Visiting patient', 'Delivery', 'Meeting']), timeIn, timeOut, loggedBy: 'Security Supervisor' }
       });
     }
-    console.log('  ✓ Created 40 gate logs');
+    console.log('  Created 30 incidents and 40 gate logs');
 
-    // ============================================================
-    // STEP 15: RADIOGRAPHY SCANS (80)
-    // ============================================================
-    console.log('🩻 Creating 80 scan requests...');
-    const admittedPatients = await prisma.patient.findMany({
-      where: { status: { in: ['admitted', 'treatment'] } },
-      take: 100,
-      select: { id: true },
-    });
-
+    // RADIOGRAPHY
+    console.log('Creating 80 scan requests...');
+    const admittedPatients = await prisma.patient.findMany({ where: { status: { in: ['admitted', 'treatment'] } }, take: 100, select: { id: true } });
     const scanTypes = ['X-Ray', 'CT Scan', 'MRI', 'Ultrasound', 'ECG'];
     for (let i = 0; i < 80; i++) {
       if (admittedPatients.length === 0) break;
       const patient = pick(admittedPatients);
-      const daysAgo = Math.floor(Math.random() * 7);
-
-      let status;
-      if (i < 30) status = 'pending';
-      else if (i < 50) status = 'in_progress';
-      else status = 'completed';
-
+      let status; if (i < 30) status = 'pending'; else if (i < 50) status = 'in_progress'; else status = 'completed';
       await prisma.scanRequest.create({
-        data: {
-          patientId: patient.id,
-          scanType: pick(scanTypes),
-          requestedBy: pick(['Dr. James Mwale', 'Sister Mutsa', 'Nurse Tatenda']),
-          status,
-          notes: Math.random() < 0.4 ? 'Routine scan' : null,
-          createdAt: daysAgo === 0 ? todayAtHour(8, 16) : randomDateWithinDays(daysAgo, 8, 16),
-        }
+        data: { patientId: patient.id, scanType: pick(scanTypes), requestedBy: pick(['Dr. James Mwale', 'Sister Mutsa', 'Nurse Tatenda']), status, notes: Math.random() < 0.4 ? 'Routine scan' : null, createdAt: randomDate(START_DATE, NOW, 8, 16) }
       });
     }
-    console.log('  ✓ Created 80 scan requests');
+    console.log('  Created 80 scan requests');
 
-    // ============================================================
-    // STEP 16: CATERING DELIVERIES (150 over 7 days)
-    // ============================================================
-    console.log('🍽️  Creating 150 meal deliveries...');
+    // CATERING - daily meal service for the last 30 days, up to the current moment
+    console.log('Creating daily meal deliveries (last 30 days)...');
     const cateringWardRecords = await prisma.cateringWard.findMany();
     const mealTypeRecords = await prisma.cateringMealType.findMany();
+    const cwByName = {};
+    cateringWardRecords.forEach(w => { cwByName[w.name] = w; });
+    const mtByName = {};
+    mealTypeRecords.forEach(m => { mtByName[m.name] = m; });
+    const wardCapacity = {};
+    wards.forEach(w => { wardCapacity[w.name] = w.capacity; });
 
-    for (let day = 0; day < 7; day++) {
-      for (let batch = 0; batch < 5; batch++) {
-        const batchId = 'B-' + dateOffsetDays(-day).toISOString().slice(0, 10).replace(/-/g, '') + '-' + String(100 + batch);
-        const ward = pick(cateringWardRecords);
-        const mealsPerBatch = 1 + Math.floor(Math.random() * 3);
-        const usedMealTypes = new Set();
-
-        for (let m = 0; m < mealsPerBatch; m++) {
-          let mealType;
-          let attempts = 0;
-          do {
-            mealType = pick(mealTypeRecords);
-            attempts++;
-          } while (usedMealTypes.has(mealType.id) && attempts < 10);
-
-          if (usedMealTypes.has(mealType.id)) continue;
-          usedMealTypes.add(mealType.id);
-
-          await prisma.mealDelivery.create({
-            data: {
-              batchId,
-              wardId: ward.id,
-              mealTypeId: mealType.id,
-              quantity: 20 + Math.floor(Math.random() * 60),
-              notes: Math.random() < 0.3 ? 'Extra portions' : null,
-              deliveredBy: 'Head Chef',
-              status: day === 0 && Math.random() < 0.4 ? 'prepared' : 'delivered',
-              createdAt: day === 0 ? todayAtHour(6, 18) : randomDateWithinDays(day, 6, 18),
-            }
-          });
-        }
-      }
-    }
-    console.log('  ✓ Created 150 meal delivery batches (7 days)');
-
-    // ============================================================
-    // STEP 17: LAUNDRY MOVEMENTS (100 over 7 days)
-    // ============================================================
-    console.log('🧺 Creating 100 laundry movements...');
-    const linenItems = ['Bed Sheets', 'Towels', 'Pillow Cases', 'Gowns', 'Blankets'];
-    const laundryWards = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics'];
-
-    for (let i = 0; i < 100; i++) {
-      const daysAgo = Math.floor(Math.random() * 7);
-      const date = daysAgo === 0 ? todayAtHour(6, 18) : randomDateWithinDays(daysAgo, 6, 18);
-
-      await prisma.linenMovement.create({
-        data: {
-          type: pick(['sent', 'received']),
-          itemType: pick(linenItems),
-          ward: pick(laundryWards),
-          quantity: 10 + Math.floor(Math.random() * 60),
-          condition: Math.random() < 0.85 ? 'good' : pick(['damaged', 'lost']),
-          loggedBy: 'Laundry Supervisor',
-          createdAt: date,
-        }
-      });
-    }
-    console.log('  ✓ Created 100 laundry movements');
-
-    // ============================================================
-    // STEP 18: MORTUARY RECORDS (25)
-    // ============================================================
-    console.log('⚰️  Creating 25 mortuary records...');
-    const mortuaryCauses = ['Cardiac arrest', 'Respiratory failure', 'Severe malaria', 'Road traffic accident', 'Stroke', 'Sepsis'];
-    const mortuaryNames = ['Tendai Moyo', 'Rudo Ncube', 'Farai Dube', 'Chipo Sibanda', 'Simba Mhlanga'];
-
-    for (let i = 0; i < 25; i++) {
-      const daysAgo = Math.floor(Math.random() * 30);
-      const date = daysAgo === 0 ? todayAtHour(6, 20) : randomDateWithinDays(daysAgo, 6, 20);
-      const isReleased = i < 20;
-      const year = new Date().getFullYear();
-
-      await prisma.mortuaryRecord.create({
-        data: {
-          bodyId: 'MOR-' + year + '-' + String(i + 1).padStart(4, '0'),
-          patientName: pick(mortuaryNames),
-          age: 20 + Math.floor(Math.random() * 70),
-          gender: pick(['Male', 'Female']),
-          dateOfDeath: date,
-          causeOfDeath: pick(mortuaryCauses),
-          nextOfKin: makeName(pick(['M','F'])),
-          contactPhone: '+263 7' + Math.floor(1 + Math.random() * 8) + ' ' + Math.floor(1000000 + Math.random() * 9000000),
-          status: isReleased ? 'released' : 'in_mortuary',
-          receivedBy: 'Mortuary Supervisor',
-          releasedTo: isReleased ? 'Family Member' : null,
-          releasedBy: isReleased ? 'Mortuary Supervisor' : null,
-          releaseNotes: isReleased ? 'Burial permit verified' : null,
-          releasedAt: isReleased ? new Date(date.getTime() + 86400000) : null,
-          createdAt: date,
-        }
-      });
-    }
-    console.log('  ✓ Created 25 mortuary records (5 currently in mortuary)');
-
-    // ============================================================
-    // STEP 19: HEALTH INFO FILES (80)
-    // ============================================================
-    console.log('📁 Creating 80 health info files...');
-    const wardsForFiles = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics', 'Outpatient', 'Theatre', 'Radiology', 'Laboratory', 'Pharmacy', 'Accounts'];
-
-    for (let i = 0; i < 80; i++) {
-      const year = new Date().getFullYear();
-      const fileNumber = 'HI-' + year + '-' + String(i + 1).padStart(4, '0');
-      const isReturned = i < 50;
-
-      let daysAgo;
-      if (!isReturned && i < 52) {
-        daysAgo = 6 + Math.floor(Math.random() * 3);
-      } else if (!isReturned) {
-        daysAgo = Math.floor(Math.random() * 4);
-      } else {
-        daysAgo = Math.floor(Math.random() * 14);
-      }
-
-      const checkedOutAt = daysAgo === 0 ? todayAtHour(8, 17) : randomDateWithinDays(daysAgo, 8, 17);
-
-      await prisma.patientFile.create({
-        data: {
-          fileNumber,
-          patientName: makeName(pick(['M','F'])),
-          patientId: generateNationalId(),
-          ward: pick(wardsForFiles),
-          requestedBy: pick(['Dr. James Mwale', 'Sister Mutsa', 'Nurse Tatenda', 'Accountant']),
-          purpose: pick(['Clinical review', 'Billing', 'Audit', 'Research']),
-          status: isReturned ? 'returned' : 'out',
-          checkedOutAt,
-          checkedOutBy: 'Records Manager',
-          returnedAt: isReturned ? new Date(checkedOutAt.getTime() + 86400000) : null,
-          returnedBy: isReturned ? 'Records Manager' : null,
-        }
-      });
-    }
-    console.log('  ✓ Created 80 files (2+ overdue >5 days for dashboard)');
-
-    // ============================================================
-    // STEP 20: BIOMEDICAL EQUIPMENT (40)
-    // ============================================================
-    console.log('🔧 Creating 40 equipment records...');
-    const equipmentNames = [
-      { name: 'Ventilator', category: 'Life Support' },
-      { name: 'Defibrillator', category: 'Life Support' },
-      { name: 'X-Ray Machine', category: 'Diagnostic' },
-      { name: 'CT Scanner', category: 'Diagnostic' },
-      { name: 'MRI Scanner', category: 'Diagnostic' },
-      { name: 'Ultrasound Machine', category: 'Diagnostic' },
-      { name: 'Patient Monitor', category: 'Monitoring' },
-      { name: 'ECG Machine', category: 'Monitoring' },
-      { name: 'Anesthesia Machine', category: 'Surgical' },
-      { name: 'Infusion Pump', category: 'Surgical' },
-      { name: 'Centrifuge', category: 'Laboratory' },
-      { name: 'Microscope', category: 'Laboratory' },
+    const INPATIENT = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics'];
+    // One batch per meal service per day. Each batch goes out to several wards.
+    const MEAL_SERVICES = [
+      { code: 'BRK', meal: 'Breakfast',           wards: INPATIENT,                        hour: 6,  minute: 30, share: [0.6, 0.9] },
+      { code: 'LUN', meal: 'Lunch',               wards: INPATIENT,                        hour: 11, minute: 45, share: [0.6, 0.9] },
+      { code: 'DIN', meal: 'Dinner',              wards: INPATIENT,                        hour: 17, minute: 15, share: [0.6, 0.9] },
+      { code: 'SNK', meal: 'Snack',               wards: ['Maternity', 'Paediatrics'],     hour: 15, minute: 0,  share: [0.3, 0.6] },
+      { code: 'SPD', meal: 'Special - Diabetic',  wards: ['Ward A', 'Ward B', 'Surgical'], hour: 12, minute: 0,  qty: [3, 10] },
+      { code: 'SPL', meal: 'Special - Low Salt',  wards: ['Ward A', 'Ward B'],             hour: 12, minute: 5,  qty: [2, 8] },
+      { code: 'SPS', meal: 'Special - Soft Diet', wards: ['Surgical', 'ICU'],              hour: 12, minute: 10, qty: [2, 6] },
+      { code: 'SPR', meal: 'Special - Renal',     wards: ['ICU', 'Ward B'],                hour: 12, minute: 15, qty: [1, 5] },
     ];
-    const equipmentLocations = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics', 'Radiology', 'Laboratory', 'Theatre', 'Outpatient'];
-    const year = new Date().getFullYear();
 
-    for (let i = 0; i < 40; i++) {
-      const template = pick(equipmentNames);
-      const equipmentId = 'EQ-' + year + '-' + String(i + 1).padStart(4, '0');
+    const mealRows = [];
+    for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
+      for (const svc of MEAL_SERVICES) {
+        const served = atTime(daysAgo, svc.hour, svc.minute);
+        if (served > NOW) continue; // this service hasn't happened yet today
 
-      let status;
-      if (i < 4) status = 'out_of_order';
-      else if (i < 8) status = 'maintenance';
-      else status = 'operational';
+        const ymd = served.getFullYear() +
+          String(served.getMonth() + 1).padStart(2, '0') +
+          String(served.getDate()).padStart(2, '0');
+        const batchId = 'B-' + ymd + '-' + svc.code;
+        // the service that started in the last 90 minutes is still going out
+        const inProgress = (NOW - served) < 90 * 60000;
 
-      const equipment = await prisma.equipment.create({
-        data: {
-          equipmentId,
-          name: template.name + ' #' + (i + 1),
-          category: template.category,
-          location: pick(equipmentLocations),
-          status,
-          lastServiced: Math.random() < 0.7 ? dateOffsetDays(-30 - Math.floor(Math.random() * 60)) : null,
-          nextService: dateOffsetDays(Math.floor(Math.random() * 90)),
-          notes: Math.random() < 0.3 ? 'Serial: SN-' + Math.floor(100000 + Math.random() * 900000) : null,
-        }
-      });
+        svc.wards.forEach((wName, idx) => {
+          const t = new Date(served.getTime() + idx * 4 * 60000 + Math.floor(Math.random() * 3 * 60000));
+          if (t > NOW) return;
 
-      for (let l = 0; l < 2; l++) {
-        await prisma.maintenanceLog.create({
-          data: {
-            equipmentId: equipment.id,
-            logType: pick(['routine', 'calibration', 'inspection']),
-            description: 'Routine maintenance check completed',
-            performedBy: 'Biomedical Engineer',
-            cost: Math.random() < 0.5 ? 50 + Math.random() * 200 : null,
-            statusBefore: 'operational',
-            statusAfter: 'operational',
-            loggedAt: dateOffsetDays(-30 - Math.floor(Math.random() * 60)),
+          let quantity;
+          if (svc.qty) {
+            quantity = svc.qty[0] + Math.floor(Math.random() * (svc.qty[1] - svc.qty[0] + 1));
+          } else {
+            const cap = wardCapacity[wName] || 30;
+            quantity = Math.max(1, Math.round(cap * (svc.share[0] + Math.random() * (svc.share[1] - svc.share[0]))));
           }
+
+          mealRows.push({
+            batchId,
+            wardId: cwByName[wName].id,
+            mealTypeId: mtByName[svc.meal].id,
+            quantity,
+            notes: Math.random() < 0.1 ? 'Extra portions' : null,
+            deliveredBy: 'Head Chef',
+            status: inProgress && idx >= Math.ceil(svc.wards.length / 2) ? 'prepared' : 'delivered',
+            createdAt: t,
+          });
         });
       }
     }
-    console.log('  ✓ Created 40 equipment records (4 out_of_order)');
+    await prisma.mealDelivery.createMany({ data: mealRows });
+    console.log('  Created ' + mealRows.length + ' meal delivery records (30 days, up to now)');
 
-    // ============================================================
-    // STEP 21: SCHOOLS (Nursing 60 + Midwifery 40)
-    // ============================================================
-    console.log('🎓 Creating school students and schedules...');
+    // LAUNDRY - daily linen flow per ward for the last 30 days, up to the current moment
+    console.log('Creating daily laundry movements (last 30 days)...');
+    const linenItems = [
+      { name: 'Bed Sheets',   range: [20, 60] },
+      { name: 'Towels',       range: [15, 40] },
+      { name: 'Pillow Cases', range: [15, 40] },
+      { name: 'Gowns',        range: [10, 30] },
+      { name: 'Blankets',     range: [5, 20] },
+    ];
+    const laundryWards = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics'];
 
-    for (let i = 0; i < 60; i++) {
-      const gender = Math.random() < 0.3 ? 'M' : 'F';
-      const name = makeName(gender);
-      const year = new Date().getFullYear();
+    const linenRows = [];
+    for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
+      laundryWards.forEach((ward, wIdx) => {
+        // Clean linen goes out to the ward in the morning, dirty linen comes back in the afternoon.
+        const items = [...linenItems].sort(() => Math.random() - 0.5).slice(0, 3);
+        items.forEach((item, i) => {
+          const quantity = item.range[0] + Math.floor(Math.random() * (item.range[1] - item.range[0] + 1));
 
-      await prisma.schoolStudent.create({
+          const sentAt = atTime(daysAgo, 8, wIdx * 20 + i * 5);
+          if (sentAt <= NOW) {
+            linenRows.push({
+              type: 'sent', itemType: item.name, ward, quantity,
+              condition: Math.random() < 0.99 ? 'good' : 'damaged',
+              loggedBy: 'Laundry Supervisor', createdAt: sentAt,
+            });
+          }
+
+          const receivedAt = atTime(daysAgo, 13, wIdx * 20 + i * 5);
+          if (receivedAt <= NOW) {
+            const roll = Math.random();
+            linenRows.push({
+              type: 'received', itemType: item.name, ward, quantity,
+              condition: roll < 0.85 ? 'good' : (roll < 0.95 ? 'damaged' : 'lost'),
+              loggedBy: 'Laundry Supervisor', createdAt: receivedAt,
+            });
+          }
+        });
+      });
+    }
+    await prisma.linenMovement.createMany({ data: linenRows });
+    console.log('  Created ' + linenRows.length + ' laundry movements (30 days, up to now)');
+
+    // MORTUARY
+    console.log('Creating 25 mortuary records...');
+    const mortuaryCauses = ['Cardiac arrest', 'Respiratory failure', 'Severe malaria', 'Road traffic accident', 'Stroke', 'Sepsis'];
+    const mortuaryNames = ['Tendai Moyo', 'Rudo Ncube', 'Farai Dube', 'Chipo Sibanda', 'Simba Mhlanga'];
+    for (let i = 0; i < 25; i++) {
+      const date = randomDate(START_DATE, NOW, 6, 20);
+      const releaseDate = new Date(date.getTime() + 86400000);
+      // can't be released before the release has happened
+      const isReleased = i < 20 && releaseDate <= NOW;
+      await prisma.mortuaryRecord.create({
         data: {
-          studentNumber: 'SON-' + year + '-' + String(i + 1).padStart(4, '0'),
-          name,
-          school: 'Nursing',
-          intakeYear: year - Math.floor(Math.random() * 4),
-          currentClass: pick(['Year 1', 'Year 2', 'Year 3', 'Year 4']),
-          currentWard: Math.random() < 0.6 ? pick(['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics']) : null,
-          status: Math.random() < 0.85 ? 'active' : pick(['graduated', 'withdrawn']),
+          bodyId: 'MOR-' + new Date().getFullYear() + '-' + String(i + 1).padStart(4, '0'), patientName: pick(mortuaryNames), age: 20 + Math.floor(Math.random() * 70), gender: pick(['Male', 'Female']),
+          dateOfDeath: date, causeOfDeath: pick(mortuaryCauses), nextOfKin: makeName(pick(['M','F'])), contactPhone: '+263 7' + Math.floor(1 + Math.random() * 8) + ' ' + Math.floor(1000000 + Math.random() * 9000000),
+          status: isReleased ? 'released' : 'in_mortuary', receivedBy: 'Mortuary Supervisor', releasedTo: isReleased ? 'Family Member' : null, releasedBy: isReleased ? 'Mortuary Supervisor' : null,
+          releaseNotes: isReleased ? 'Burial permit verified' : null, releasedAt: isReleased ? releaseDate : null, createdAt: date,
         }
       });
     }
+    console.log('  Created 25 mortuary records');
 
+    // HEALTH INFO FILES
+    console.log('Creating 80 health info files...');
+    const wardsForFiles = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics', 'Outpatient', 'Theatre', 'Radiology', 'Laboratory', 'Pharmacy', 'Accounts'];
+    for (let i = 0; i < 80; i++) {
+      const wantReturned = i < 50;
+      let daysAgo;
+      if (!wantReturned && i < 52) daysAgo = 6 + Math.floor(Math.random() * 3);
+      else if (!wantReturned) daysAgo = Math.floor(Math.random() * 4);
+      else daysAgo = Math.floor(Math.random() * 14);
+      const checkedOutAt = daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
+
+      const returnDate = new Date(checkedOutAt.getTime() + 86400000);
+      // a file can't be returned before the return has happened
+      const isReturned = wantReturned && returnDate <= NOW;
+
+      await prisma.patientFile.create({
+        data: {
+          fileNumber: 'HI-' + new Date().getFullYear() + '-' + String(i + 1).padStart(4, '0'), patientName: makeName(pick(['M','F'])), patientId: generateNationalId(), ward: pick(wardsForFiles),
+          requestedBy: pick(['Dr. James Mwale', 'Sister Mutsa', 'Nurse Tatenda', 'Accountant']), purpose: pick(['Clinical review', 'Billing', 'Audit', 'Research']),
+          status: isReturned ? 'returned' : 'out', checkedOutAt, checkedOutBy: 'Records Manager', returnedAt: isReturned ? returnDate : null, returnedBy: isReturned ? 'Records Manager' : null,
+        }
+      });
+    }
+    console.log('  Created 80 files');
+
+    // BIOMEDICAL EQUIPMENT
+    console.log('Creating 40 equipment records...');
+    const equipmentNames = [
+      { name: 'Ventilator', category: 'Life Support' }, { name: 'Defibrillator', category: 'Life Support' }, { name: 'X-Ray Machine', category: 'Diagnostic' },
+      { name: 'CT Scanner', category: 'Diagnostic' }, { name: 'MRI Scanner', category: 'Diagnostic' }, { name: 'Ultrasound Machine', category: 'Diagnostic' },
+      { name: 'Patient Monitor', category: 'Monitoring' }, { name: 'ECG Machine', category: 'Monitoring' }, { name: 'Anesthesia Machine', category: 'Surgical' },
+      { name: 'Infusion Pump', category: 'Surgical' }, { name: 'Centrifuge', category: 'Laboratory' }, { name: 'Microscope', category: 'Laboratory' },
+    ];
+    const equipmentLocations = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics', 'Radiology', 'Laboratory', 'Theatre', 'Outpatient'];
     for (let i = 0; i < 40; i++) {
-      const gender = Math.random() < 0.2 ? 'M' : 'F';
-      const name = makeName(gender);
-      const year = new Date().getFullYear();
+      const template = pick(equipmentNames);
+      let status; if (i < 4) status = 'out_of_order'; else if (i < 8) status = 'maintenance'; else status = 'operational';
+      const equipment = await prisma.equipment.create({
+        data: {
+          equipmentId: 'EQ-' + new Date().getFullYear() + '-' + String(i + 1).padStart(4, '0'), name: template.name + ' #' + (i + 1), category: template.category, location: pick(equipmentLocations),
+          status, lastServiced: Math.random() < 0.7 ? dateOffsetDays(-30 - Math.floor(Math.random() * 60)) : null, nextService: dateOffsetDays(Math.floor(Math.random() * 90)),
+          notes: Math.random() < 0.3 ? 'Serial: SN-' + Math.floor(100000 + Math.random() * 900000) : null,
+        }
+      });
+      for (let l = 0; l < 2; l++) {
+        await prisma.maintenanceLog.create({
+          data: { equipmentId: equipment.id, logType: pick(['routine', 'calibration', 'inspection']), description: 'Routine maintenance check completed', performedBy: 'Biomedical Engineer', cost: Math.random() < 0.5 ? 50 + Math.random() * 200 : null, statusBefore: 'operational', statusAfter: 'operational', loggedAt: dateOffsetDays(-30 - Math.floor(Math.random() * 60)) }
+        });
+      }
+    }
+    console.log('  Created 40 equipment records');
 
+    // SCHOOLS
+    console.log('Creating school students and schedules...');
+    for (let i = 0; i < 60; i++) {
       await prisma.schoolStudent.create({
         data: {
-          studentNumber: 'SOM-' + year + '-' + String(i + 1).padStart(4, '0'),
-          name,
-          school: 'Midwifery',
-          intakeYear: year - Math.floor(Math.random() * 4),
-          currentClass: pick(['Year 1', 'Year 2', 'Year 3', 'Year 4']),
-          currentWard: Math.random() < 0.6 ? pick(['Maternity', 'Ward A', 'Ward B']) : null,
-          status: Math.random() < 0.85 ? 'active' : pick(['graduated', 'withdrawn']),
+          studentNumber: 'SON-' + new Date().getFullYear() + '-' + String(i + 1).padStart(4, '0'), name: makeName(Math.random() < 0.3 ? 'M' : 'F'), school: 'Nursing',
+          intakeYear: new Date().getFullYear() - Math.floor(Math.random() * 4), currentClass: pick(['Year 1', 'Year 2', 'Year 3', 'Year 4']),
+          currentWard: Math.random() < 0.6 ? pick(['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics']) : null, status: Math.random() < 0.85 ? 'active' : pick(['graduated', 'withdrawn']),
         }
       });
     }
-
+    for (let i = 0; i < 40; i++) {
+      await prisma.schoolStudent.create({
+        data: {
+          studentNumber: 'SOM-' + new Date().getFullYear() + '-' + String(i + 1).padStart(4, '0'), name: makeName(Math.random() < 0.2 ? 'M' : 'F'), school: 'Midwifery',
+          intakeYear: new Date().getFullYear() - Math.floor(Math.random() * 4), currentClass: pick(['Year 1', 'Year 2', 'Year 3', 'Year 4']),
+          currentWard: Math.random() < 0.6 ? pick(['Maternity', 'Ward A', 'Ward B']) : null, status: Math.random() < 0.85 ? 'active' : pick(['graduated', 'withdrawn']),
+        }
+      });
+    }
     const nursingClasses = [
-      { title: 'Anatomy & Physiology', tutor: 'Principal Tutor', day: 'Monday', start: '08:00', end: '10:00' },
-      { title: 'Infection Control', tutor: 'Principal Tutor', day: 'Monday', start: '11:00', end: '13:00' },
-      { title: 'Pharmacology', tutor: 'Lecturer Moyo', day: 'Tuesday', start: '08:00', end: '10:00' },
-      { title: 'Clinical Practice', tutor: 'Clinical Instructor', day: 'Tuesday', start: '14:00', end: '16:00' },
-      { title: 'Medical-Surgical Nursing', tutor: 'Principal Tutor', day: 'Wednesday', start: '08:00', end: '10:00' },
-      { title: 'Patient Assessment', tutor: 'Lecturer Ncube', day: 'Thursday', start: '09:00', end: '11:00' },
+      { title: 'Anatomy & Physiology', tutor: 'Principal Tutor', day: 'Monday', start: '08:00', end: '10:00' }, { title: 'Infection Control', tutor: 'Principal Tutor', day: 'Monday', start: '11:00', end: '13:00' },
+      { title: 'Pharmacology', tutor: 'Lecturer Moyo', day: 'Tuesday', start: '08:00', end: '10:00' }, { title: 'Clinical Practice', tutor: 'Clinical Instructor', day: 'Tuesday', start: '14:00', end: '16:00' },
+      { title: 'Medical-Surgical Nursing', tutor: 'Principal Tutor', day: 'Wednesday', start: '08:00', end: '10:00' }, { title: 'Patient Assessment', tutor: 'Lecturer Ncube', day: 'Thursday', start: '09:00', end: '11:00' },
       { title: 'Wound Care', tutor: 'Clinical Instructor', day: 'Friday', start: '08:00', end: '10:00' },
     ];
-
     const midwiferyClasses = [
-      { title: 'Antenatal Care', tutor: 'Midwifery Tutor', day: 'Monday', start: '08:00', end: '10:00' },
-      { title: 'Labour & Delivery', tutor: 'Midwifery Tutor', day: 'Monday', start: '11:00', end: '13:00' },
-      { title: 'Postnatal Care', tutor: 'Lecturer Dube', day: 'Tuesday', start: '08:00', end: '10:00' },
-      { title: 'Neonatal Care', tutor: 'Clinical Instructor', day: 'Wednesday', start: '09:00', end: '11:00' },
-      { title: 'Obstetric Emergencies', tutor: 'Midwifery Tutor', day: 'Thursday', start: '08:00', end: '10:00' },
-      { title: 'Family Planning', tutor: 'Lecturer Sibanda', day: 'Friday', start: '10:00', end: '12:00' },
+      { title: 'Antenatal Care', tutor: 'Midwifery Tutor', day: 'Monday', start: '08:00', end: '10:00' }, { title: 'Labour & Delivery', tutor: 'Midwifery Tutor', day: 'Monday', start: '11:00', end: '13:00' },
+      { title: 'Postnatal Care', tutor: 'Lecturer Dube', day: 'Tuesday', start: '08:00', end: '10:00' }, { title: 'Neonatal Care', tutor: 'Clinical Instructor', day: 'Wednesday', start: '09:00', end: '11:00' },
+      { title: 'Obstetric Emergencies', tutor: 'Midwifery Tutor', day: 'Thursday', start: '08:00', end: '10:00' }, { title: 'Family Planning', tutor: 'Lecturer Sibanda', day: 'Friday', start: '10:00', end: '12:00' },
     ];
-
     for (const c of nursingClasses) {
-      await prisma.classSchedule.create({
-        data: { school: 'Nursing', title: c.title, tutor: c.tutor, location: 'Lecture Room 1', dayOfWeek: c.day, startTime: c.start, endTime: c.end }
-      });
+      await prisma.classSchedule.create({ data: { school: 'Nursing', title: c.title, tutor: c.tutor, location: 'Lecture Room 1', dayOfWeek: c.day, startTime: c.start, endTime: c.end } });
     }
-
     for (const c of midwiferyClasses) {
-      await prisma.classSchedule.create({
-        data: { school: 'Midwifery', title: c.title, tutor: c.tutor, location: 'Lecture Room 2', dayOfWeek: c.day, startTime: c.start, endTime: c.end }
-      });
+      await prisma.classSchedule.create({ data: { school: 'Midwifery', title: c.title, tutor: c.tutor, location: 'Lecture Room 2', dayOfWeek: c.day, startTime: c.start, endTime: c.end } });
     }
-    console.log('  ✓ Created 100 students and 13 classes');
+    console.log('  Created 100 students and 13 classes');
 
-    // ============================================================
-    // ASSERTIONS — fail loudly if causal chains break
-    // ============================================================
+    // ASSERTIONS
     console.log('');
-    console.log('════════════════════════════════════════════════');
-    console.log('🔍 RUNNING CAUSAL CHAIN ASSERTIONS');
-    console.log('════════════════════════════════════════════════');
+    console.log('Running causal chain assertions...');
 
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
@@ -1575,87 +1361,131 @@ async function main() {
       assertions.push({ name, ok: !!condition, detail });
     }
 
-    // Wards
-    assert('Wards exist (≥ 6)', (await prisma.ward.count()) >= 6);
-
-    // Employees
+    assert('Wards exist (>= 6)', (await prisma.ward.count()) >= 6);
     assert('Employees > 500', (await prisma.employee.count()) > 500);
     assert('Active employees > 800', (await prisma.employee.count({ where: { status: 'active' } })) > 800);
-
-    // Patients
     assert('Patients > 1000', (await prisma.patient.count()) > 1000);
+
     const inCare = await prisma.patient.count({ where: { status: { in: ['admitted', 'treatment'] } } });
-    assert('In-care patients between 150 and 500', inCare > 150 && inCare < 500, `actual: ${inCare}`);
+    assert('In-care patients between 150 and 500', inCare > 150 && inCare < 500, 'actual: ' + inCare);
     assert('Every patient has a StatusLog', (await prisma.statusLog.groupBy({ by: ['patientId'] })).length === (await prisma.patient.count()));
 
-    // Tenders — the critical fix
     const orderedTenders = await prisma.orderRequest.count({ where: { status: 'ordered' } });
     const procurementOrders = await prisma.procurementOrder.count();
-    assert('Every "ordered" tender has a ProcurementOrder',
-      procurementOrders >= orderedTenders,
-      `ordered=${orderedTenders}, procurementOrders=${procurementOrders}`);
+    assert('Every "ordered" tender has a ProcurementOrder', procurementOrders >= orderedTenders, 'ordered=' + orderedTenders + ', procurementOrders=' + procurementOrders);
 
     const receivedTenders = await prisma.orderRequest.count({ where: { status: { in: ['received', 'in_storage'] } } });
     const itemReceives = await prisma.itemReceive.count();
-    assert('Every "received"/"in_storage" tender has an ItemReceive',
-      itemReceives >= receivedTenders,
-      `received=${receivedTenders}, itemReceives=${itemReceives}`);
+    assert('Every "received"/"in_storage" tender has an ItemReceive', itemReceives >= receivedTenders, 'received=' + receivedTenders + ', itemReceives=' + itemReceives);
 
-    // Inventory — every tender's itemName exists as an InventoryItem
     const tenderItemNames = await prisma.orderRequest.findMany({ select: { itemName: true }, distinct: ['itemName'] });
     const invNames = new Set((await prisma.inventoryItem.findMany({ select: { name: true } })).map(i => i.name));
     const missingItems = tenderItemNames.filter(t => !invNames.has(t.itemName));
-    assert('Every tender itemName matches an InventoryItem',
-      missingItems.length === 0,
-      `missing: ${missingItems.map(m => m.itemName).join(', ')}`);
+    assert('Every tender itemName matches an InventoryItem', missingItems.length === 0, 'missing: ' + missingItems.map(m => m.itemName).join(', '));
 
-    // Projects
     const pendingProjects = await prisma.project.count({ where: { status: 'pending' } });
-    assert('At least 3 pending projects', pendingProjects >= 3, `actual: ${pendingProjects}`);
+    assert('At least 3 pending projects', pendingProjects >= 3, 'actual: ' + pendingProjects);
 
     const projectsWithoutUpdates = await prisma.project.count({ where: { updates: { none: {} } } });
-    assert('Every project has at least one ProjectUpdate',
-      projectsWithoutUpdates === 0,
-      `missing updates: ${projectsWithoutUpdates}`);
+    assert('Every project has at least one ProjectUpdate', projectsWithoutUpdates === 0, 'missing updates: ' + projectsWithoutUpdates);
 
-    // Establishment
     assert('Establishment targets exist', (await prisma.establishmentTarget.count()) >= 12);
 
     const movementsIn30d = await prisma.employeeMovement.count({ where: { createdAt: { gte: thirtyDaysAgo } } });
-    assert('At least 10 movements in last 30 days', movementsIn30d >= 10, `actual: ${movementsIn30d}`);
+    assert('At least 10 movements in last 30 days', movementsIn30d >= 10, 'actual: ' + movementsIn30d);
 
-    // Disciplinary
+    const movementsToday = await prisma.employeeMovement.count({
+      where: { createdAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } }
+    });
+    assert('At least 3 movements today', movementsToday >= 3, 'actual: ' + movementsToday);
+
     const discWithoutLogs = await prisma.disciplinaryCase.count({ where: { statusLogs: { none: {} } } });
-    assert('Every disciplinary case has at least one status log',
-      discWithoutLogs === 0,
-      `missing: ${discWithoutLogs}`);
+    assert('Every disciplinary case has at least one status log', discWithoutLogs === 0, 'missing: ' + discWithoutLogs);
 
-    // Report
-    let failures = 0;
-    for (const a of assertions) {
-      if (a.ok) {
-        console.log('  ✓ ' + a.name);
-      } else {
-        console.log('  ✗ ' + a.name + (a.detail ? ' — ' + a.detail : ''));
-        failures++;
-      }
+    // No event timestamp may be in the future
+    // (planned dates like targets, next service, expected delivery, last working day, next review are excluded on purpose)
+    const nowCheck = new Date();
+    const futureChecks = [
+      ['Patient.admissionDate', prisma.patient.count({ where: { admissionDate: { gt: nowCheck } } })],
+      ['Patient.dischargeDate', prisma.patient.count({ where: { dischargeDate: { gt: nowCheck } } })],
+      ['StatusLog.timestamp', prisma.statusLog.count({ where: { timestamp: { gt: nowCheck } } })],
+      ['Employee.hireDate', prisma.employee.count({ where: { hireDate: { gt: nowCheck } } })],
+      ['Employee.terminationDate', prisma.employee.count({ where: { terminationDate: { gt: nowCheck } } })],
+      ['EmployeeStatusLog.timestamp', prisma.employeeStatusLog.count({ where: { timestamp: { gt: nowCheck } } })],
+      ['OrderRequest.createdAt', prisma.orderRequest.count({ where: { createdAt: { gt: nowCheck } } })],
+      ['OrderRequestStatusLog.timestamp', prisma.orderRequestStatusLog.count({ where: { timestamp: { gt: nowCheck } } })],
+      ['ProcurementOrder.orderDate', prisma.procurementOrder.count({ where: { orderDate: { gt: nowCheck } } })],
+      ['ItemReceive.receivedAt', prisma.itemReceive.count({ where: { receivedAt: { gt: nowCheck } } })],
+      ['CashFlow.date', prisma.cashFlow.count({ where: { date: { gt: nowCheck } } })],
+      ['Project.startDate', prisma.project.count({ where: { startDate: { gt: nowCheck } } })],
+      ['ProjectUpdate.timestamp', prisma.projectUpdate.count({ where: { timestamp: { gt: nowCheck } } })],
+      ['DisciplinaryCase.reportedDate', prisma.disciplinaryCase.count({ where: { reportedDate: { gt: nowCheck } } })],
+      ['DisciplinaryCase.closedDate', prisma.disciplinaryCase.count({ where: { closedDate: { gt: nowCheck } } })],
+      ['DisciplinaryStatusLog.timestamp', prisma.disciplinaryStatusLog.count({ where: { timestamp: { gt: nowCheck } } })],
+      ['EmployeeMovement.effectiveDate', prisma.employeeMovement.count({ where: { effectiveDate: { gt: nowCheck } } })],
+      ['EmployeeMovement.actualDate', prisma.employeeMovement.count({ where: { actualDate: { gt: nowCheck } } })],
+      ['SecurityIncident.createdAt', prisma.securityIncident.count({ where: { createdAt: { gt: nowCheck } } })],
+      ['GateLog.timeIn', prisma.gateLog.count({ where: { timeIn: { gt: nowCheck } } })],
+      ['GateLog.timeOut', prisma.gateLog.count({ where: { timeOut: { gt: nowCheck } } })],
+      ['ScanRequest.createdAt', prisma.scanRequest.count({ where: { createdAt: { gt: nowCheck } } })],
+      ['MealDelivery.createdAt', prisma.mealDelivery.count({ where: { createdAt: { gt: nowCheck } } })],
+      ['LinenMovement.createdAt', prisma.linenMovement.count({ where: { createdAt: { gt: nowCheck } } })],
+      ['MortuaryRecord.dateOfDeath', prisma.mortuaryRecord.count({ where: { dateOfDeath: { gt: nowCheck } } })],
+      ['MortuaryRecord.releasedAt', prisma.mortuaryRecord.count({ where: { releasedAt: { gt: nowCheck } } })],
+      ['PatientFile.checkedOutAt', prisma.patientFile.count({ where: { checkedOutAt: { gt: nowCheck } } })],
+      ['PatientFile.returnedAt', prisma.patientFile.count({ where: { returnedAt: { gt: nowCheck } } })],
+      ['MaintenanceLog.loggedAt', prisma.maintenanceLog.count({ where: { loggedAt: { gt: nowCheck } } })],
+    ];
+    const futureCounts = await Promise.all(futureChecks.map(c => c[1]));
+    futureChecks.forEach((c, idx) => {
+      assert('No future dates in ' + c[0], futureCounts[idx] === 0, 'future rows: ' + futureCounts[idx]);
+    });
+
+    // Cause before effect: nobody dies before being admitted
+    const deathLogs = await prisma.statusLog.findMany({ where: { newStatus: 'deceased' }, select: { patientId: true, timestamp: true } });
+    const admissionById = new Map((await prisma.patient.findMany({ select: { id: true, admissionDate: true } })).map(p => [p.id, p.admissionDate]));
+    const badDeaths = deathLogs.filter(l => l.timestamp < admissionById.get(l.patientId));
+    assert('No patient dies before admission', badDeaths.length === 0, 'bad rows: ' + badDeaths.length);
+
+    // Portals that show "today" must not look empty
+    const dayStart = new Date(new Date().setHours(0, 0, 0, 0));
+    const weekAgo = new Date(Date.now() - 7 * 86400000);
+    assert('Catering has deliveries in the last 7 days', (await prisma.mealDelivery.count({ where: { createdAt: { gte: weekAgo } } })) > 0);
+    assert('Laundry has movements in the last 7 days', (await prisma.linenMovement.count({ where: { createdAt: { gte: weekAgo } } })) > 0);
+    if (NOW.getHours() >= 9) {
+      assert('Catering has deliveries today', (await prisma.mealDelivery.count({ where: { createdAt: { gte: dayStart } } })) > 0);
+      assert('Laundry has movements today', (await prisma.linenMovement.count({ where: { createdAt: { gte: dayStart } } })) > 0);
+    }
+    for (const school of ['Nursing', 'Midwifery']) {
+      assert(school + ' school has students', (await prisma.schoolStudent.count({ where: { school } })) > 0);
+      assert(school + ' school has class schedules', (await prisma.classSchedule.count({ where: { school } })) > 0);
     }
 
-    console.log('');
+    let failures = 0;
+    for (const a of assertions) {
+      if (a.ok) console.log('  [PASS] ' + a.name);
+      else { console.log('  [FAIL] ' + a.name + (a.detail ? ' - ' + a.detail : '')); failures++; }
+    }
+
+    // MAINTENANCE: record the outcome
+    await auditSeed(
+      failures > 0 ? 'reseed_completed_with_failures' : 'reseed_completed',
+      'Database reseed finished (' + (failures > 0 ? failures + ' assertion(s) failed' : 'all assertions passed') + ')',
+      beforeCounts,
+      await snapshotCounts()
+    );
+
     if (failures > 0) {
-      console.log('════════════════════════════════════════════════');
-      console.log('❌ SEED COMPLETED BUT ' + failures + ' ASSERTION(S) FAILED');
-      console.log('════════════════════════════════════════════════');
+      console.log('');
+      console.log('SEED COMPLETED BUT ' + failures + ' ASSERTION(S) FAILED');
       process.exit(1);
     }
 
-    // ============================================================
-    // PRINT SUMMARY
-    // ============================================================
+    // SUMMARY
     console.log('');
-    console.log('════════════════════════════════════════════════');
-    console.log('🎉 DATABASE SEEDED SUCCESSFULLY');
-    console.log('════════════════════════════════════════════════');
+    console.log('---');
+    console.log('DATABASE SEEDED SUCCESSFULLY');
+    console.log('---');
     console.log('');
 
     const totals = {
@@ -1684,42 +1514,18 @@ async function main() {
       'School Students': await prisma.schoolStudent.count(),
       'Class Schedules': await prisma.classSchedule.count(),
     };
-
-    Object.entries(totals).forEach(([key, val]) => {
-      console.log('  ' + key.padEnd(24) + ': ' + val);
-    });
+    Object.entries(totals).forEach(([key, val]) => console.log('  ' + key.padEnd(24) + ': ' + val));
 
     console.log('');
-    console.log('════════════════════════════════════════════════');
-    console.log('🎯 WORKFLOW-ACTIONABLE VERIFICATION');
-    console.log('════════════════════════════════════════════════');
-
-    const actionable = {
-      'Tenders pending (fresh <7d)': await prisma.orderRequest.count({ where: { status: 'pending', createdAt: { gte: new Date(Date.now() - 7 * 86400000) } } }),
-      'Tenders pending (aging 7-15d)': await prisma.orderRequest.count({ where: { status: 'pending', createdAt: { gte: new Date(Date.now() - 15 * 86400000), lt: new Date(Date.now() - 7 * 86400000) } } }),
-      'Tenders pending (stalled >15d)': await prisma.orderRequest.count({ where: { status: 'pending', createdAt: { lt: new Date(Date.now() - 15 * 86400000) } } }),
-      'Tenders awaiting quote': await prisma.orderRequest.count({ where: { status: 'awaiting_quotation' } }),
-      'Tenders ordered (Stores can receive)': await prisma.orderRequest.count({ where: { status: 'ordered' } }),
-      'Tenders received (in inventory)': await prisma.orderRequest.count({ where: { status: 'received' } }),
-      'Tenders in storage': await prisma.orderRequest.count({ where: { status: 'in_storage' } }),
-      'Projects pending (blocked)': await prisma.project.count({ where: { status: 'pending' } }),
-      'Projects pending blocked >14d': await prisma.project.count({ where: { status: 'pending', updatedAt: { lt: new Date(Date.now() - 14 * 86400000) } } }),
-      'Projects ongoing (stale >7d)': await prisma.project.count({ where: { status: 'ongoing', updatedAt: { lt: new Date(Date.now() - 7 * 86400000) } } }),
-      'Projects completed': await prisma.project.count({ where: { status: 'completed' } }),
-      'Files overdue >5 days': await prisma.patientFile.count({ where: { status: 'out', checkedOutAt: { lt: new Date(Date.now() - 5 * 86400000) } } }),
-      'Equipment out of order': await prisma.equipment.count({ where: { status: 'out_of_order' } }),
-      'Open security incidents': await prisma.securityIncident.count({ where: { status: 'open' } }),
-      'Active patients (in care)': inCare,
-    };
-
-    Object.entries(actionable).forEach(([key, val]) => {
-      console.log('  ' + key.padEnd(38) + ': ' + val);
-    });
+    console.log('ESTABLISHMENT STATUS');
+    console.log('---');
+    console.log('  Below target (Nurses -4)');
+    console.log('  Above target (Medical +10)');
+    console.log('  No target set: IT, Procurement, Stores, HR');
 
     console.log('');
-    console.log('════════════════════════════════════════════════');
-    console.log('🔐 TEST CREDENTIALS');
-    console.log('════════════════════════════════════════════════');
+    console.log('TEST CREDENTIALS');
+    console.log('---');
     console.log('  Nurses:              nurse1 / nurse123');
     console.log('  IT:                  it1 / it123');
     console.log('  Procurement:         procurement1 / proc123');
@@ -1738,18 +1544,16 @@ async function main() {
     console.log('  Accounts:            accounts1 / acc123');
     console.log('  Super Admin:         Admin / (your configured password)');
     console.log('');
-    console.log('✅ Ready — every action on every portal should succeed first try.');
+    console.log('Ready - every action on every portal should succeed first try.');
     console.log('');
 
   } catch (e) {
     console.error('');
-    console.error('❌ SEED FAILED:', e.message);
+    console.error('SEED FAILED: ' + e.message);
     console.error(e);
+    await auditSeed('reseed_failed', 'Database reseed FAILED: ' + e.message, null, null);
     process.exit(1);
   }
 }
 
-main()
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+main().finally(async () => { await prisma.$disconnect(); await sharedPrisma.$disconnect(); });

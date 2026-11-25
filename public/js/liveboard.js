@@ -46,6 +46,36 @@ function tickClock() {
   if (clock) clock.textContent = new Date().toLocaleTimeString("en-GB");
 }
 
+function setLoading(ids, isLoading) {
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (isLoading) {
+      el.style.transition = 'opacity 0.3s ease';
+      el.style.opacity = '0.4';
+    } else {
+      el.style.opacity = '1';
+    }
+  });
+}
+
+// Sends the staff token when there is one. No token = public view.
+function authHeaders() {
+  const token = localStorage.getItem('token') || '';
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
+function api(url) {
+  return fetch(url, { headers: authHeaders() });
+}
+
+function lockCards(ids) {
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '—';
+  });
+}
+
 // ============================================================
 // PERIOD SELECTOR
 // ============================================================
@@ -60,9 +90,12 @@ function setPeriod(period) {
     btn.classList.toggle('active', isActive);
   });
 
-  const labels = { today: 'Today', week: 'This Week', month: 'This Month' };
-  const label = document.getElementById('clinicalPeriodLabel');
-  if (label) label.textContent = labels[period] || 'Today';
+  setLoading([
+    'clinicalAdmitted', 'clinicalDischarged', 'clinicalDeceased',
+    'finUsdNet', 'finZwgNet', 'finTxnCount',
+    'estTotal', 'estTransfers', 'estRetirements', 'estResignations',
+    'discTotal', 'discOpen', 'discInvestigation', 'discResolved', 'discDismissed', 'disc30d'
+  ], true);
 
   refreshAll();
 }
@@ -79,11 +112,11 @@ function setConnectionInfo() {
 }
 
 // ============================================================
-// MORNING BRIEF
+// MORNING BRIEF (COLOURED)
 // ============================================================
 async function loadMorningBrief() {
   try {
-    const res = await fetch("/api/dashboard/morning-brief");
+    const res = await api("/api/dashboard/morning-brief");
     if (!res.ok) return;
     const data = await res.json();
 
@@ -91,14 +124,57 @@ async function loadMorningBrief() {
     const text = document.getElementById("morningBriefText");
     const ts = document.getElementById("briefTimestamp");
 
-    if (text) text.textContent = data.brief || "No operational alerts for today.";
-    if (ts) {
+    if (card) card.style.display = "block";
+
+    if (ts && data.generatedAt) {
       const t = new Date(data.generatedAt);
       const hh = String(t.getHours()).padStart(2, '0');
       const mm = String(t.getMinutes()).padStart(2, '0');
-      ts.textContent = `${hh}:${mm}`;
+      ts.textContent = hh + ":" + mm;
     }
-    if (card) card.style.display = "block";
+
+    if (!text) return;
+
+    if (typeof data === 'string' || !data.projects) {
+      text.textContent = data.brief || "No operational alerts for today.";
+      return;
+    }
+
+    let html = '';
+
+    if (data.projects && data.projects.total > 0) {
+      html += '<span class="brief-stat critical">' + data.projects.total + '</span> blocked projects ';
+      if (data.projects.critical > 0) {
+        html += '(<span class="brief-stat critical">' + data.projects.critical + '</span> critical, >14 days). ';
+      } else {
+        html += '. ';
+      }
+    } else {
+      html += 'No blocked projects. ';
+    }
+
+    if (data.tenders && data.tenders.stalled > 0) {
+      html += '<span class="brief-stat warning">' + data.tenders.stalled + '</span> stalled tenders. ';
+    }
+
+    if (data.deaths > 0) {
+      html += '<span class="brief-stat critical">' + data.deaths + '</span> deaths this week. ';
+    }
+
+    if (data.icu && data.icu.occupancy >= 100) {
+      html += 'ICU at <span class="brief-stat critical">' + data.icu.occupancy + '%</span> occupancy. ';
+    } else if (data.icu && data.icu.occupancy > 0) {
+      html += 'ICU at <span class="brief-stat success">' + data.icu.occupancy + '%</span> occupancy. ';
+    }
+
+    if (data.approvals && data.approvals > 0) {
+      html += 'Procurement has <span class="brief-stat warning">' + data.approvals + '</span> approvals pending. ';
+    }
+
+    html += 'No departments offline.';
+
+    text.innerHTML = html;
+
   } catch (e) {
     console.error("Failed to load morning brief:", e);
   }
@@ -116,6 +192,29 @@ async function loadBoardSettings() {
     if (title) title.textContent = (data.hospitalName || "Hospital").toUpperCase();
     document.title = (data.hospitalName || "Hospital") + " - Command Center";
   } catch (e) { console.error(e); }
+}
+
+// ============================================================
+// DISTRIBUTION - all-time, never period-filtered
+// ============================================================
+async function loadDistribution() {
+  try {
+    const res = await fetch("/api/dashboard/distribution");
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const total = data.total || (data.admitted + data.treatment + data.discharged + data.deceased);
+    const pct = (n) => total > 0 ? ((n / total) * 100).toFixed(0) + '%' : '0%';
+
+    document.getElementById("countAdmitted").textContent = data.admitted;
+    document.getElementById("countTreatment").textContent = data.treatment;
+    document.getElementById("countDischarged").textContent = data.discharged;
+    document.getElementById("countDeceased").textContent = data.deceased;
+    document.getElementById("pctAdmitted").textContent = pct(data.admitted);
+    document.getElementById("pctTreatment").textContent = pct(data.treatment);
+    document.getElementById("pctDischarged").textContent = pct(data.discharged);
+    document.getElementById("pctDeceased").textContent = pct(data.deceased);
+  } catch (e) { console.error("Failed to load distribution:", e); }
 }
 
 // ============================================================
@@ -145,24 +244,14 @@ async function loadStats() {
     document.getElementById("statTendersTrend").innerHTML = '<span style="color: var(--board-muted);">awaiting action</span>';
 
     document.getElementById("statAlerts").textContent = data.alerts;
+    const ab = data.alertBreakdown;
     document.getElementById("statAlertsBreakdown").textContent =
-      'Files ' + data.alertBreakdown.files +
-      ' | Projects ' + data.alertBreakdown.projects +
-      ' | Tenders ' + data.alertBreakdown.tenders;
-
-    // Distribution — uses distributionTotal from server, not a client sum
-    const dist = data.distribution;
-    const total = data.distributionTotal || (dist.admitted + dist.treatment + dist.discharged + dist.deceased);
-    const pct = (n) => total > 0 ? ((n / total) * 100).toFixed(0) + '%' : '0%';
-
-    document.getElementById("countAdmitted").textContent = dist.admitted;
-    document.getElementById("countTreatment").textContent = dist.treatment;
-    document.getElementById("countDischarged").textContent = dist.discharged;
-    document.getElementById("countDeceased").textContent = dist.deceased;
-    document.getElementById("pctAdmitted").textContent = pct(dist.admitted);
-    document.getElementById("pctTreatment").textContent = pct(dist.treatment);
-    document.getElementById("pctDischarged").textContent = pct(dist.discharged);
-    document.getElementById("pctDeceased").textContent = pct(dist.deceased);
+      'Files ' + ab.files +
+      ' | Projects ' + ab.projects +
+      ' | Tenders ' + ab.tenders +
+      ' | Equipment ' + ab.equipment +
+      ' | Incidents ' + ab.incidents +
+      ' | No target ' + ab.no_target;
 
     document.getElementById("syncText").textContent = "SYNCED";
   } catch (e) {
@@ -190,7 +279,7 @@ async function loadClinicalOutcomes() {
         const color = invertGood ? '#16a34a' : '#dc2626';
         el.innerHTML = '<span style="color: ' + color + ';">' + trend + '</span>';
       } else {
-        el.innerHTML = '<span style="color: var(--board-muted);">—</span>';
+        el.innerHTML = '<span style="color: var(--board-muted);">&mdash;</span>';
       }
     };
 
@@ -203,6 +292,8 @@ async function loadClinicalOutcomes() {
     setTrend('trendDeceased', data.deceased.trend, true);
   } catch (e) {
     console.error("Failed to load clinical outcomes:", e);
+  } finally {
+    setLoading(['clinicalAdmitted', 'clinicalDischarged', 'clinicalDeceased'], false);
   }
 }
 
@@ -221,6 +312,7 @@ async function loadAttention() {
     if (alerts.files > 0) {
       items.push({
         severity: alerts.files > 2 ? 'critical' : 'warning',
+        count: alerts.files,
         text: alerts.files + ' patient file' + (alerts.files > 1 ? 's' : '') + ' overdue >5 days',
         breakdown: 'alerts-files',
       });
@@ -229,15 +321,16 @@ async function loadAttention() {
     if (alerts.projects > 0) {
       items.push({
         severity: 'warning',
-        text: alerts.projects + ' project' + (alerts.projects > 1 ? 's' : '') + ' blocked or stale',
-        breakdown: 'projects-list',
-        params: { status: 'pending' },
+        count: alerts.projects,
+        text: alerts.projects + ' project' + (alerts.projects > 1 ? 's' : '') + ' need attention (blocked or stale)',
+        breakdown: 'projects-attention',
       });
     }
 
     if (alerts.equipment > 0) {
       items.push({
         severity: 'critical',
+        count: alerts.equipment,
         text: alerts.equipment + ' equipment out of order',
         breakdown: 'equipment-out-of-order',
       });
@@ -246,6 +339,7 @@ async function loadAttention() {
     if (alerts.incidents > 0) {
       items.push({
         severity: 'critical',
+        count: alerts.incidents,
         text: alerts.incidents + ' open security incident' + (alerts.incidents > 1 ? 's' : ''),
         breakdown: 'alerts-incidents',
       });
@@ -254,18 +348,27 @@ async function loadAttention() {
     if (alerts.tenders > 0) {
       items.push({
         severity: 'warning',
+        count: alerts.tenders,
         text: alerts.tenders + ' tender' + (alerts.tenders > 1 ? 's' : '') + ' stalled >14 days',
-        breakdown: 'tenders-list',
+        breakdown: 'tenders-stalled',
       });
     }
+
+    if (alerts.no_target > 0) {
+      items.push({
+        severity: 'warning',
+        count: alerts.no_target,
+        text: alerts.no_target + ' department' + (alerts.no_target > 1 ? 's have' : ' has') + ' no headcount target set',
+        breakdown: 'departments-without-targets',
+      });
+    }
+
+    window._attentionItems = items;
 
     if (items.length === 0) {
       el.innerHTML = '<p style="font-size: 14px; text-align: center; padding: 20px; color: #16a34a; font-weight: 700;">All systems normal</p>';
       return;
     }
-
-    // Store items so alert modal can attach click handlers
-    window._attentionItems = items;
 
     el.innerHTML = items.map((i, idx) => {
       return '<div class="attention-item ' + i.severity + '" data-item-index="' + idx + '" style="cursor: pointer;">' +
@@ -274,7 +377,6 @@ async function loadAttention() {
         '</div>';
     }).join('');
 
-    // Attach click handlers
     el.querySelectorAll('[data-item-index]').forEach(row => {
       row.addEventListener('click', () => {
         const idx = parseInt(row.dataset.itemIndex);
@@ -297,19 +399,39 @@ function openAlertsModal() {
   document.getElementById("alertsModalBackdrop").classList.add("active");
 
   const body = document.getElementById("alertsModalBody");
+  const countEl = document.getElementById("alertsModalCount");
   const items = window._attentionItems || [];
 
   if (items.length === 0) {
+    if (countEl) countEl.textContent = '';
     body.innerHTML = '<p class="muted" style="text-align:center; padding:20px;">No active alerts</p>';
     return;
   }
 
-  body.innerHTML = items.map((i, idx) => {
-    return '<div class="breakdown-list-item ' + i.severity + '" data-item-index="' + idx + '" style="cursor:pointer;">' +
-      '<span class="breakdown-list-label">' + escapeHtml(i.text) + '</span>' +
-      '<span class="breakdown-list-value">View</span>' +
-      '</div>';
-  }).join('');
+  const total = items.reduce((s, i) => s + (i.count || 0), 0);
+  if (countEl) countEl.textContent = '(' + total + ' alerts)';
+
+  const groups = [
+    { key: 'critical', label: 'Critical' },
+    { key: 'warning', label: 'Warning' },
+  ];
+
+  let html = '';
+  groups.forEach(g => {
+    const inGroup = items.map((i, idx) => ({ i, idx })).filter(x => x.i.severity === g.key);
+    if (inGroup.length === 0) return;
+    const groupTotal = inGroup.reduce((s, x) => s + (x.i.count || 0), 0);
+    html += '<h4 style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: var(--board-muted); margin: 4px 0 8px 0;">' +
+      g.label + ' (' + groupTotal + ')</h4>';
+    html += inGroup.map(x => {
+      return '<div class="breakdown-list-item ' + x.i.severity + '" data-item-index="' + x.idx + '" style="cursor:pointer;">' +
+        '<span class="breakdown-list-label">' + escapeHtml(x.i.text) + '</span>' +
+        '<span class="breakdown-list-value">View</span>' +
+        '</div>';
+    }).join('');
+  });
+
+  body.innerHTML = html;
 
   body.querySelectorAll('[data-item-index]').forEach(row => {
     row.addEventListener('click', () => {
@@ -329,6 +451,100 @@ function closeAlertsModal() {
 }
 
 // ============================================================
+// SHARED MODAL RENDERERS
+// ============================================================
+function renderSummary(summary) {
+  if (!summary || !summary.length) return '';
+  const cols = Math.min(summary.length, 4);
+  return '<div style="display: grid; grid-template-columns: repeat(' + cols + ', 1fr); gap: 8px; margin-bottom: 16px;">' +
+    summary.map(s => {
+      const color = s.kind === 'critical' ? '#dc2626'
+        : s.kind === 'warning' ? '#ea580c'
+        : s.kind === 'success' ? '#16a34a'
+        : 'var(--board-text)';
+      return '<div style="text-align: center; padding: 10px 8px; background: var(--board-surface-2); border: 1.5px solid var(--board-line); border-radius: 6px;">' +
+        '<div style="font-size: 18px; font-weight: 900; color: ' + color + ';">' + escapeHtml(s.value) + '</div>' +
+        '<div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--board-muted); margin-top: 4px;">' + escapeHtml(s.label) + '</div>' +
+        '</div>';
+    }).join('') +
+    '</div>';
+}
+
+function renderListRows(rows) {
+  return rows.map(r => {
+    const cls = r.kind || '';
+    const val = r.display !== undefined ? r.display : (r.value + (r.unit || ''));
+    return '<div class="breakdown-list-item ' + cls + '">' +
+      '<div class="breakdown-list-label">' + escapeHtml(r.label) + '</div>' +
+      '<div class="breakdown-list-value">' + escapeHtml(val) + '</div>' +
+      (r.extra ? '<div class="breakdown-list-meta">' + escapeHtml(r.extra) + '</div>' : '') +
+      '</div>';
+  }).join('');
+}
+
+function renderBarRows(rows, showPercent) {
+  const maxValue = Math.max(...rows.map(r => r.value), 1);
+
+  return rows.map(r => {
+    let barColor = 'var(--primary)';
+    let capacityNote = '';
+    let barWidth = (r.value / maxValue) * 100;
+
+    if (r.capacity !== undefined && r.capacity !== null && r.capacity > 0) {
+      const used = r.inCare !== undefined ? r.inCare : r.value;
+      barWidth = Math.min(100, (r.value / r.capacity) * 100);
+
+      if (used > r.capacity) {
+        barColor = '#dc2626';
+        capacityNote = used + ' / ' + r.capacity + ' beds in use - OVER';
+      } else if (used >= r.capacity * 0.8) {
+        barColor = '#d97706';
+        capacityNote = used + ' / ' + r.capacity + ' beds in use';
+      } else {
+        barColor = '#16a34a';
+        capacityNote = used + ' / ' + r.capacity + ' beds in use';
+      }
+    } else {
+      const status = r.kind || '';
+      if (status === 'critical') barColor = '#dc2626';
+      else if (status === 'warning') barColor = '#ea580c';
+      else if (status === 'success') barColor = '#16a34a';
+    }
+
+    const pctText = showPercent
+      ? '<span style="font-size: 11px; color: var(--board-muted); font-weight: 600; margin-left: 4px;">(' + r.percentage + '%)</span>'
+      : '';
+
+    const extraLine = r.extra
+      ? '<span style="font-size: 11px; color: var(--board-muted); margin-left: 8px;">' + escapeHtml(r.extra) + '</span>'
+      : '';
+
+    return '<div style="margin-bottom: 14px;">' +
+      '<div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; gap: 8px;">' +
+      '<span style="font-size: 13px; font-weight: 700; color: var(--board-text);">' + escapeHtml(r.label) + '</span>' +
+      '<span style="font-size: 13px; font-weight: 700; color: var(--board-text); text-align: right;">' +
+      r.value + pctText + extraLine +
+      '</span>' +
+      '</div>' +
+      '<div style="height: 8px; background: var(--board-surface-2); border-radius: 4px; overflow: hidden;">' +
+      '<div style="height: 100%; width: ' + barWidth + '%; background: ' + barColor + '; border-radius: 4px; transition: width 0.3s;"></div>' +
+      '</div>' +
+      (capacityNote ? '<div style="font-size: 11px; margin-top: 4px; color: ' + barColor + '; font-weight: 600;">' + capacityNote + '</div>' : '') +
+      '</div>';
+  }).join('');
+}
+
+function renderSection(section, fallbackShowPercent) {
+  const showPercent = section.showPercent !== undefined ? section.showPercent : fallbackShowPercent;
+  if (!section.rows || section.rows.length === 0) {
+    return '<p class="muted" style="font-size: 12px; padding: 4px 0 12px 0;">No data</p>';
+  }
+  return section.view === 'list'
+    ? renderListRows(section.rows)
+    : renderBarRows(section.rows, showPercent);
+}
+
+// ============================================================
 // DEATHS BREAKDOWN MODAL
 // ============================================================
 async function openDeathsModal() {
@@ -342,7 +558,7 @@ async function openDeathsModal() {
   body.innerHTML = '<p class="muted" style="text-align:center; padding:16px;">Loading...</p>';
 
   try {
-    const res = await fetch("/api/dashboard/deaths-breakdown?period=" + currentPeriod);
+    const res = await api("/api/dashboard/deaths-breakdown?period=" + currentPeriod);
     if (!res.ok) throw new Error('Failed to load');
     const data = await res.json();
 
@@ -353,7 +569,13 @@ async function openDeathsModal() {
       return;
     }
 
-    let html = '';
+    const delta = data.total - data.previousTotal;
+    let html = renderSummary([
+      { label: 'Deaths', value: data.total, kind: 'critical' },
+      { label: 'Previous period', value: data.previousTotal },
+      { label: 'Change', value: (delta > 0 ? '+' : '') + delta, kind: delta > 0 ? 'critical' : (delta < 0 ? 'success' : '') },
+      { label: 'Mortality rate', value: data.mortalityRate + '%' },
+    ]);
 
     if (data.byWard.length > 0) {
       html += '<div style="margin-bottom: 20px;">';
@@ -421,88 +643,57 @@ async function openBreakdown(type, params) {
   titleEl.textContent = 'Loading...';
   countEl.textContent = '';
 
-  // Build query string from params
-  const query = new URLSearchParams({ type, period: currentPeriod });
+  const query = new URLSearchParams({ type });
+
+  // If params.period is set, use it; otherwise use currentPeriod
+  const periodForQuery = (params && params.period) ? params.period : currentPeriod;
+  query.set('period', periodForQuery);
+
   if (params) {
     Object.entries(params).forEach(([k, v]) => {
+      if (k === 'period') return;
       if (v !== undefined && v !== null && v !== '') query.set(k, v);
     });
   }
 
   try {
-    const res = await fetch('/api/dashboard/breakdown?' + query.toString());
+    const res = await api('/api/dashboard/breakdown?' + query.toString());
+
+    if (res.status === 401) {
+      titleEl.textContent = 'Staff Login Required';
+      body.innerHTML = '<p class="muted" style="text-align:center; padding:24px;">This view is only available to logged-in staff.</p>' +
+        '<p style="text-align:center;"><a href="/dashboard" style="font-size: 12px; font-weight: 700; color: var(--primary); text-decoration: none; padding: 6px 14px; background: var(--primary-light); border-radius: 999px;">Staff Login</a></p>';
+      return;
+    }
+
     if (!res.ok) throw new Error('Failed to load breakdown');
     const data = await res.json();
 
     titleEl.textContent = data.title;
     countEl.textContent = '(' + data.total + ' ' + data.unit + ')';
 
-    if (!data.rows || data.rows.length === 0) {
-      body.innerHTML = '<p class="muted" style="text-align:center; padding:20px;">No data available</p>';
+    const hasSections = data.sections && data.sections.length > 0;
+    const empty = hasSections
+      ? data.sections.every(s => !s.rows || s.rows.length === 0)
+      : (!data.rows || data.rows.length === 0);
+
+    let html = renderSummary(data.summary);
+
+    if (empty) {
+      body.innerHTML = html + '<p class="muted" style="text-align:center; padding:20px;">No data available</p>';
       return;
     }
 
-    if (data.view === 'list') {
-      // List view - each row is a clickable record
-      body.innerHTML = data.rows.map(r => {
-        const cls = r.kind || '';
-        return `<div class="breakdown-list-item ${cls}">
-          <div class="breakdown-list-label">${escapeHtml(r.label)}</div>
-          <div class="breakdown-list-value">${r.value}${r.unit || ''}</div>
-          ${r.extra ? `<div class="breakdown-list-meta">${escapeHtml(r.extra)}</div>` : ''}
-        </div>`;
+    if (hasSections) {
+      html += data.sections.map(s => {
+        return '<h4 style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: var(--board-muted); margin: 8px 0 10px 0;">' + escapeHtml(s.title) + '</h4>' +
+          renderSection(s, data.showPercent);
       }).join('');
-      return;
+    } else {
+      html += renderSection({ view: data.view, rows: data.rows, showPercent: data.showPercent }, data.showPercent);
     }
 
-    // Bar view (default)
-    const maxValue = Math.max(...data.rows.map(r => r.value), 1);
-
-    body.innerHTML = data.rows.map(r => {
-      const barWidth = (r.value / maxValue) * 100;
-
-      let barColor = 'var(--primary)';
-      let capacityNote = '';
-
-      if (r.capacity !== undefined && r.capacity !== null) {
-        if (r.value > r.capacity) {
-          barColor = '#dc2626';
-          capacityNote = ' / ' + r.capacity + ' capacity — OVER';
-        } else if (r.value >= r.capacity * 0.8) {
-          barColor = '#d97706';
-          capacityNote = ' / ' + r.capacity + ' capacity';
-        } else {
-          barColor = '#16a34a';
-          capacityNote = ' / ' + r.capacity + ' capacity';
-        }
-      } else {
-        const status = r.kind || '';
-        if (status === 'critical') barColor = '#dc2626';
-        else if (status === 'warning') barColor = '#ea580c';
-        else if (status === 'success') barColor = '#16a34a';
-      }
-
-      const extraLine = r.extra
-        ? `<span style="font-size: 11px; color: var(--board-muted); margin-left: 8px;">${escapeHtml(r.extra)}</span>`
-        : '';
-
-      return `
-        <div style="margin-bottom: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px;">
-            <span style="font-size: 13px; font-weight: 700; color: var(--board-text);">${escapeHtml(r.label)}</span>
-            <span style="font-size: 13px; font-weight: 700; color: var(--board-text);">
-              ${r.value}
-              <span style="font-size: 11px; color: var(--board-muted); font-weight: 600;">(${r.percentage}%)</span>
-              ${extraLine}
-            </span>
-          </div>
-          <div style="height: 8px; background: var(--board-surface-2); border-radius: 4px; overflow: hidden;">
-            <div style="height: 100%; width: ${barWidth}%; background: ${barColor}; border-radius: 4px; transition: width 0.3s;"></div>
-          </div>
-          ${capacityNote ? `<div style="font-size: 11px; margin-top: 4px; color: ${barColor}; font-weight: 600;">${r.value}${capacityNote}</div>` : ''}
-        </div>
-      `;
-    }).join('');
+    body.innerHTML = html;
   } catch (e) {
     titleEl.textContent = 'Error';
     body.innerHTML = '<p class="error" style="text-align:center; padding:20px;">' + escapeHtml(e.message) + '</p>';
@@ -515,74 +706,119 @@ function closeBreakdownModal() {
 }
 
 // ============================================================
-// PROJECTS / FINANCE / ESTABLISHMENT / LABOUR / INVENTORY / SYSTEM
-// (All driven by the /breakdown endpoint now — these just fill the tiles)
+// PROJECTS
 // ============================================================
 async function loadProjects() {
   try {
     const res = await fetch("/api/projects/summary-public");
     if (!res.ok) return;
     const s = await res.json();
+
+    const ongoing = (s.byStatus && s.byStatus.ongoing) || 0;
+    const pending = (s.byStatus && s.byStatus.pending) || 0;
+    const completed = (s.byStatus && s.byStatus.completed) || 0;
+    const total = ongoing + pending + completed;
+
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('projTotal', s.total || 0);
-    set('projOngoing', (s.byStatus && s.byStatus.ongoing) || 0);
-    set('projPending', (s.byStatus && s.byStatus.pending) || 0);
-    set('projCompleted', (s.byStatus && s.byStatus.completed) || 0);
+    set('projTotal', total);
+    set('projOngoing', ongoing);
+    set('projPending', pending);
+    set('projCompleted', completed);
   } catch (e) { console.error("Failed to load projects:", e); }
 }
 
+// ============================================================
+// FINANCE (staff only)
+// ============================================================
 async function loadFinance() {
+  const ids = ['finUsdNet', 'finZwgNet', 'finTxnCount'];
   try {
-    const now = new Date();
-    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-    const res = await fetch('/api/accounts/summary?from=' + today + '&to=' + today);
+    const res = await api('/api/dashboard/finance?period=' + currentPeriod);
     const loginLink = document.getElementById('financeLoginLink');
-    if (!res.ok) {
-      const ids = ['finUsdNet', 'finZwgNet', 'finTxnCount'];
-      ids.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '—'; });
+
+    if (res.status === 401) {
+      lockCards(ids);
       if (loginLink) loginLink.style.display = 'inline-block';
       return;
     }
+    if (!res.ok) return;
     const data = await res.json();
+
+    const usdEl = document.getElementById('finUsdNet');
+    const zwgEl = document.getElementById('finZwgNet');
+    const txnEl = document.getElementById('finTxnCount');
+
     if (loginLink) loginLink.style.display = 'none';
-    document.getElementById('finUsdNet').textContent = '$' + (data.usdNet || 0).toFixed(0);
-    document.getElementById('finZwgNet').textContent = 'Z$' + (data.zwgNet || 0).toFixed(0);
-    document.getElementById('finTxnCount').textContent = (data.flows || []).length;
+
+    if (usdEl) usdEl.textContent = (data.usdNet < 0 ? '-$' : '$') + Math.abs(data.usdNet).toFixed(0);
+    if (zwgEl) zwgEl.textContent = (data.zwgNet < 0 ? '-Z$' : 'Z$') + Math.abs(data.zwgNet).toFixed(0);
+    if (txnEl) txnEl.textContent = data.totalTransactions;
   } catch (e) { console.error("Failed to load finance:", e); }
+  finally { setLoading(ids, false); }
 }
 
+// ============================================================
+// ESTABLISHMENT MOVEMENTS + HEADCOUNT (staff only)
+// ============================================================
 async function loadEstablishment() {
+  const ids = ['estTotal', 'estTransfers', 'estRetirements', 'estResignations'];
   try {
-    const res = await fetch("/api/establishment/summary-public");
+    const res = await api('/api/dashboard/breakdown?type=movements-list&period=' + currentPeriod);
+    if (res.status === 401) { lockCards(ids); return; }
     if (!res.ok) return;
-    const s = await res.json();
+    const data = await res.json();
+    const c = data.counts || {};
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('estTotal', s.total || 0);
-    set('estTransfers', s.transfers || 0);
-    set('estRetirements', s.retirements || 0);
-    set('estResignations', s.resignations || 0);
-    set('estUnder', s.understaffed || 0);
-    set('estOver', s.overstaffed || 0);
+    set('estTotal', c.total || 0);
+    set('estTransfers', c.transfer || 0);
+    set('estRetirements', c.retirement || 0);
+    set('estResignations', c.resignation || 0);
   } catch (e) { console.error("Failed to load establishment:", e); }
+  finally { setLoading(ids, false); }
 }
 
-async function loadLabour() {
+async function loadHeadcount() {
+  const ids = ['estUnder', 'estOver', 'estNoTarget'];
   try {
-    const now = new Date();
-    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-    const res = await fetch('/api/disciplinary/summary-public?from=' + today + '&to=' + today);
+    const res = await api("/api/dashboard/breakdown?type=headcount-by-dept");
+    if (res.status === 401) { lockCards(ids); return; }
     if (!res.ok) return;
-    const s = await res.json();
+    const data = await res.json();
+    const c = data.counts || {};
+
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('discTotal', s.total || 0);
-    set('discOpen', (s.byStatus && s.byStatus.open) || 0);
-    set('discInvestigation', (s.byStatus && s.byStatus.under_investigation) || 0);
-    set('discResolved', (s.byStatus && s.byStatus.resolved) || 0);
-    set('discDismissed', (s.byStatus && s.byStatus.dismissed) || 0);
-    set('disc30d', s.last30Days || 0);
-  } catch (e) { console.error("Failed to load labour:", e); }
+    set('estUnder', c.below || 0);
+    set('estOver', c.above || 0);
+    set('estNoTarget', c.none || 0);
+  } catch (e) { console.error("Failed to load headcount:", e); }
+  finally { setLoading(ids, false); }
 }
 
+// ============================================================
+// LABOUR RELATIONS (staff only)
+// ============================================================
+async function loadLabour() {
+  const ids = ['discTotal', 'discOpen', 'discInvestigation', 'discResolved', 'discDismissed', 'disc30d'];
+  try {
+    const res = await api('/api/dashboard/breakdown?type=disciplinary-list&period=' + currentPeriod);
+    if (res.status === 401) { lockCards(ids); return; }
+    if (!res.ok) return;
+    const data = await res.json();
+    const c = data.counts || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('discTotal', c.total || 0);
+    set('discOpen', c.open || 0);
+    set('discInvestigation', c.under_investigation || 0);
+    set('discResolved', c.resolved || 0);
+    set('discDismissed', c.dismissed || 0);
+    set('disc30d', c.last30 || 0);
+  } catch (e) { console.error("Failed to load labour:", e); }
+  finally { setLoading(ids, false); }
+}
+
+// ============================================================
+// INVENTORY (auth required - will show dashes if not logged in)
+// ============================================================
 async function loadInventory() {
   try {
     const res = await fetch("/api/inventory/summary", {
@@ -602,6 +838,9 @@ async function loadInventory() {
   } catch (e) { console.error("Failed to load inventory:", e); }
 }
 
+// ============================================================
+// SYSTEM (auth required - will show dashes if not logged in)
+// ============================================================
 async function loadSystem() {
   try {
     const token = localStorage.getItem('token') || '';
@@ -642,7 +881,7 @@ async function loadSystem() {
 // ============================================================
 async function loadDepartments() {
   try {
-    const res = await fetch("/api/dashboard/departments");
+    const res = await api("/api/dashboard/departments");
     if (!res.ok) return;
     allDepartments = await res.json();
   } catch (e) { console.error(e); }
@@ -669,13 +908,17 @@ function showDepartments(category) {
       }
     });
 
+    const statsHtml = statParts.length
+      ? statParts.join(' &middot; ')
+      : '<span style="color: var(--board-muted);">Staff login for details</span>';
+
     return '<div class="department-card ' + d.status + '">' +
       '<div>' +
       '<div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 10px;">' +
       '<h4 class="department-name">' + escapeHtml(d.name) + '</h4>' +
       '<span class="dept-status-pill" style="background: ' + statusColor + '15; color: ' + statusColor + ';">' + statusLabel + '</span>' +
       '</div>' +
-      '<div class="department-stats">' + statParts.join(' · ') + '</div>' +
+      '<div class="department-stats">' + statsHtml + '</div>' +
       '</div>' +
       '<a href="/' + d.id + '" style="margin-top: 14px; padding: 10px; background: var(--primary); color: #fff; border-radius: 6px; text-align: center; text-decoration: none; font-size: 13px; font-weight: 700;">View Portal</a>' +
       '</div>';
@@ -694,7 +937,7 @@ function showCategoryView() {
 // ============================================================
 async function loadActivity() {
   try {
-    const res = await fetch("/api/dashboard/activity");
+    const res = await api("/api/dashboard/activity");
     if (!res.ok) return;
     const events = await res.json();
     renderActivity(events);
@@ -725,12 +968,14 @@ function renderActivity(events) {
 // ============================================================
 function refreshAll() {
   loadMorningBrief();
+  loadDistribution();
   loadStats();
   loadClinicalOutcomes();
   loadAttention();
   loadProjects();
   loadFinance();
   loadEstablishment();
+  loadHeadcount();
   loadLabour();
   loadInventory();
   loadSystem();
@@ -766,8 +1011,8 @@ socket.on("reconnect_attempt", (attempt) => {
   if (syncEl) syncEl.textContent = "RECONNECTING " + attempt;
 });
 
-socket.on("patient:updated", () => { loadStats(); loadClinicalOutcomes(); loadActivity(); });
-socket.on("patient:created", () => { loadStats(); loadClinicalOutcomes(); loadActivity(); });
+socket.on("patient:updated", () => { loadDistribution(); loadStats(); loadClinicalOutcomes(); loadActivity(); });
+socket.on("patient:created", () => { loadDistribution(); loadStats(); loadClinicalOutcomes(); loadActivity(); });
 socket.on("order:updated", () => { loadStats(); loadActivity(); });
 socket.on("order:created", () => { loadStats(); loadActivity(); });
 socket.on("security:incident", () => { loadAttention(); loadActivity(); });
@@ -778,10 +1023,26 @@ socket.on("healthinfo:updated", () => { loadAttention(); loadActivity(); });
 socket.on("project:updated", () => { loadAttention(); loadProjects(); });
 socket.on("project:created", () => { loadAttention(); loadProjects(); loadActivity(); });
 socket.on("inventory:updated", () => loadInventory());
-socket.on("employee:updated", () => { loadStats(); loadEstablishment(); });
-socket.on("establishment:updated", () => loadEstablishment());
+socket.on("employee:updated", () => { loadStats(); loadEstablishment(); loadHeadcount(); });
+socket.on("establishment:updated", () => { loadEstablishment(); loadHeadcount(); });
 socket.on("disciplinary:created", () => loadLabour());
 socket.on("disciplinary:updated", () => loadLabour());
+
+// ============================================================
+// CARD WIRING
+// Some cards need their own filter. Wired here so index.html stays untouched.
+// ============================================================
+function wireCards() {
+  const wire = (id, type, params) => {
+    const el = document.getElementById(id);
+    if (el && el.parentElement) el.parentElement.onclick = () => openBreakdown(type, params);
+  };
+  wire('finUsdNet', 'cashflow-list', { currency: 'USD' });
+  wire('finZwgNet', 'cashflow-list', { currency: 'ZWG' });
+  wire('estUnder', 'headcount-by-dept', { group: 'below' });
+  wire('estOver', 'headcount-by-dept', { group: 'above' });
+  wire('disc30d', 'disciplinary-list', { period: 'last30' });
+}
 
 // ============================================================
 // INIT
@@ -789,6 +1050,7 @@ socket.on("disciplinary:updated", () => loadLabour());
 initTheme();
 loadBoardSettings();
 setConnectionInfo();
+wireCards();
 tickClock();
 setInterval(tickClock, 1000);
 
