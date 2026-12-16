@@ -1,0 +1,80 @@
+<div class="portal active" data-dept="Transport">
+  <div class="portal-header">
+    <h2>Transport & Logistics</h2>
+  </div>
+
+  <div class="dept-tabs">
+    <button class="dept-tab active" onclick="switchTransTab(this, 'trans-fleet')">Fleet</button>
+    <button class="dept-tab" onclick="switchTransTab(this, 'trans-trips')">Active Trips</button>
+    <button class="dept-tab" onclick="switchTransTab(this, 'trans-fuel')">Fuel Logs</button>
+  </div>
+
+  <!-- FLEET TAB -->
+  <div id="trans-fleet" class="proc-tab-panel">
+    <div class="card">
+      <h3>Add Vehicle</h3>
+      <div class="form-grid">
+        <input type="text" id="trans-v-reg" placeholder="Registration (e.g. AAB-1234)" />
+        <select id="trans-v-type">
+          <option value="Ambulance">Ambulance</option>
+          <option value="Patient Transfer">Patient Transfer</option>
+          <option value="Staff Bus">Staff Bus</option>
+          <option value="Utility">Utility</option>
+        </select>
+        <input type="number" id="trans-v-odo" placeholder="Current Odometer (km)" />
+        <button class="pill-btn" onclick="addVehicle()">Add Vehicle</button>
+      </div>
+      <div id="trans-fleet-msg"></div>
+    </div>
+    <div class="card">
+      <h3>Fleet Status</h3>
+      <div id="trans-fleet-list"></div>
+    </div>
+  </div>
+
+  <!-- TRIPS TAB -->
+  <div id="trans-trips" class="proc-tab-panel" style="display:none;">
+    <div class="card">
+      <h3>Dispatch Vehicle</h3>
+      <div class="form-grid">
+        <select id="trans-t-vehicle"></select>
+        <select id="trans-t-type">
+          <option value="Emergency">Emergency</option>
+          <option value="Inter-facility Transfer">Inter-facility Transfer</option>
+          <option value="Routine">Routine</option>
+        </select>
+        <input type="text" id="trans-t-dest" placeholder="Destination" />
+        <input type="text" id="trans-t-patient" placeholder="Patient Name (optional)" />
+        <button class="pill-btn" onclick="dispatchTrip()">Dispatch</button>
+      </div>
+      <div id="trans-trip-msg"></div>
+    </div>
+    <div class="card">
+      <h3>Recent Trips</h3>
+      <div id="trans-trips-list"></div>
+    </div>
+  </div>
+
+  <!-- FUEL TAB -->
+  <div id="trans-fuel" class="proc-tab-panel" style="display:none;">
+    <div class="card">
+      <h3>Log Fuel</h3>
+      <div class="form-grid">
+        <select id="trans-f-vehicle"></select>
+        <input type="number" id="trans-f-liters" placeholder="Liters" step="0.01" />
+        <input type="number" id="trans-f-cost" placeholder="Cost" step="0.01" />
+        <select id="trans-f-currency">
+          <option value="USD">USD</option>
+          <option value="ZWG">ZWG</option>
+        </select>
+        <input type="number" id="trans-f-odo" placeholder="Odometer at fill" />
+        <button class="pill-btn" onclick="logFuel()">Log Fuel</button>
+      </div>
+      <div id="trans-fuel-msg"></div>
+    </div>
+    <div class="card">
+      <h3>Recent Fuel Logs</h3>
+      <div id="trans-fuel-list"></div>
+    </div>
+  </div>
+</div>

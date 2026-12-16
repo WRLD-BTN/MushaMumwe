@@ -19,13 +19,18 @@
       });
     }
   </script>
+  <link rel="stylesheet" href="/style-mobile.css" media="(max-width: 768px)">
+  <link rel="stylesheet" href="theme-emerald.css">
 </head>
 <body class="entry-portal">
   <div class="container">
     <header class="app-header">
-      <div>
-        <h1 id="appTitle">Sally Mugabe Central Hospital</h1>
-        <p id="appSubtitle">Department Dashboard</p>
+      <div class="brand">
+        <img src="/logo.jpg" alt="Hospital Logo" class="brand-logo" onerror="this.style.display='none'">
+        <div>
+          <h1 id="appTitle">SALLY MUGABE CENTRAL HOSPITAL</h1>
+          <div class="brand-subtitle" id="appSubtitle">DEPARTMENT DASHBOARD</div>
+        </div>
       </div>
       
       <!-- HEADER CONTROLS -->
@@ -34,9 +39,10 @@
         <!-- Install App Button (Hidden by default until browser fires prompt) -->
         <button id="installAppBtn" class="ghost-btn small" style="display:none;" onclick="installApp()">Install App</button>
 
-        <!-- Dashboard button -->
+        <!-- Dashboard & Stats buttons -->
         <button class="ghost-btn small" onclick="toggleTheme()" id="themeToggleBtn" style="margin-right: 8px;">🌙 Dark</button>
         <button id="btnDashboard" class="ghost-btn small" onclick="goToDashboard()">Live Dashboard</button>
+        <button id="btnStats" class="ghost-btn small" onclick="window.location.href='/stats'" style="margin-left: 8px;">📊 Statistics</button>
         
         <!-- User specific controls -->
         <div id="headerUser" style="display:none; align-items:center; gap:8px;">
@@ -74,6 +80,7 @@
             <option value="Laundry">Laundry</option>
             <option value="Security">Security</option>
             <option value="Biomedical Equipment">Biomedical Equipment</option>
+            <option value="Transport">Transport & Logistics</option>
           </optgroup>
 
           <optgroup label="Administration & Finance">
@@ -532,6 +539,7 @@
             <option value="Catering">Catering</option>
             <option value="Security">Security</option>
             <option value="Laundry">Laundry</option>
+            <option value="Transport">Transport & Logistics</option>
             <option value="Health Information">Health Information</option>
             <option value="Accounts">Accounts</option>
           </select>

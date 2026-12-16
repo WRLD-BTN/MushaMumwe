@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushamumwe-v5';
+const CACHE_NAME = "mushamumwe-v2";
 const ASSETS = [
   '/',
   '/portal',

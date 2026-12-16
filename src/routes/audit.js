@@ -98,7 +98,46 @@ router.get('/filters', requireAuth, async (req, res) => {
 });
 
 // ============================================================
-// CSV EXPORT — Super Admin only
+// PRINT VIEW DATA — Super Admin only
 // ============================================================
+router.get('/print-data', requireAuth, async (req, res) => {
+  if (!isSuperAdmin(req)) {
+    return res.status(403).json({ error: 'Super Admin only' });
+  }
+
+  try {
+    const { from, to, username, flaggedOnly } = req.query;
+    const where = {};
+
+    if (username) where.username = username;
+    if (flaggedOnly === 'true') where.success = false; 
+
+    if (from || to) {
+      where.timestamp = {};
+      if (from) where.timestamp.gte = new Date(from);
+      if (to) {
+        const toDate = new Date(to);
+        toDate.setHours(23, 59, 59, 999);
+        where.timestamp.lte = toDate;
+      }
+    }
+
+    // Cap at 500 rows to prevent crashing the browser
+    const rows = await prisma.auditLog.findMany({
+      where,
+      orderBy: { timestamp: 'desc' },
+      take: 500,
+    });
+
+    res.json({
+      generatedAt: new Date(),
+      generatedBy: req.user.fullName,
+      filters: { from, to, username, flaggedOnly },
+      rows,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 module.exports = router;

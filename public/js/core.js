@@ -1,6 +1,10 @@
 // Core shared module. Auth, routing, socket, modals, helpers, settings.
 
-const socket = io();
+const socket = io({
+  auth: {
+    token: localStorage.getItem('token')
+  }
+});
 let currentUser = null;
 let currentDeptKey = null;
 let currentDeptName = null;
@@ -14,6 +18,8 @@ let systemSettings = {
 function token() { return localStorage.getItem('token'); }
 
 const DEPT_MAP = {
+  'Statistics': { key: 'stats', fragment: 'portals/stats.html', script: 'js/stats.js', url: '/stats' },
+  'Transport' : { key: 'transport', fragment: 'portals/transport.html', script: 'js/transport.js', url: '/transport' },
   'Biomedical Equipment': { key: 'biomedical', fragment: 'portals/biomedical.html', script: 'js/biomedical.js', url: '/biomedical' },
   'Health Information': { key: 'healthinfo', fragment: 'portals/healthinfo.html', script: 'js/healthinfo.js', url: '/healthinfo' },
   'School of Nursing':   { key: 'schools', fragment: 'portals/schools.html', script: 'js/schools.js', url: '/son' },
@@ -37,6 +43,8 @@ const URL_TO_DEPT = {
   '/dashboard': null,
   '/portal': null,
   '/login': null,
+  '/stats': 'Statistics',
+  '/transport': 'Transport',
   '/healthinfo': 'Health Information',
   '/biomedical': 'Biomedical Equipment',
   '/son': 'School of Nursing',

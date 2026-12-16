@@ -4,32 +4,13 @@ const { requireAuth } = require('../auth');
 
 const router = express.Router();
 
-// ============================================================
-// AUTH TIERS
-// Public viewers get aggregates. A valid token unlocks staff data.
-// ============================================================
-function optionalAuth(req, res, next) {
-  if (!req.headers.authorization) return next();
-  let done = false;
-  const go = () => { if (!done) { done = true; next(); } };
-  const fakeRes = {
-    status() { return fakeRes; },
-    json() { go(); return fakeRes; },
-    send() { go(); return fakeRes; },
-    sendStatus() { go(); return fakeRes; },
-    end() { go(); return fakeRes; },
-    set() { return fakeRes; },
-    setHeader() { return fakeRes; },
-  };
-  try { requireAuth(req, fakeRes, go); } catch (e) { go(); }
-}
+// Require a valid token for ALL dashboard endpoints
+router.use(requireAuth); 
 
 function requireStaff(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Staff login required', locked: true });
   next();
 }
-
-router.use(optionalAuth);
 
 // ============================================================
 // HELPER: Compute date range from query
@@ -107,7 +88,6 @@ function topWithOther(sortedRows, n) {
   return top;
 }
 
-// Merge groups smaller than min into one row so small groups can't identify anyone.
 function suppressRows(sortedRows, min) {
   if (min <= 1) return sortedRows;
   const keep = sortedRows.filter(r => r.value >= min);
@@ -175,7 +155,7 @@ async function patientsInCareAt(time) {
 }
 
 // ============================================================
-// DISTRIBUTION - all-time, never period-filtered
+// DISTRIBUTION
 // ============================================================
 router.get('/distribution', async (req, res) => {
   try {
@@ -191,7 +171,7 @@ router.get('/distribution', async (req, res) => {
 });
 
 // ============================================================
-// MORNING BRIEF - reads from computeAlerts for consistency
+// MORNING BRIEF
 // ============================================================
 router.get('/morning-brief', async (req, res) => {
   try {
@@ -545,13 +525,6 @@ router.get('/departments', async (req, res) => {
       { id: 'healthinfo', name: 'Health Info', category: 'Admin', status: health(filesOverdue), stats: { overdueFiles: filesOverdue } },
     ];
 
-    // public viewers don't see staff-only department numbers
-    if (!req.user) {
-      list.forEach(d => {
-        if (['stores', 'accounts', 'hr', 'it'].includes(d.id)) d.stats = {};
-      });
-    }
-
     res.json(list);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -615,7 +588,7 @@ router.get('/activity', async (req, res) => {
 });
 
 // ============================================================
-// FINANCE - staff only
+// FINANCE
 // ============================================================
 router.get('/finance', requireStaff, async (req, res) => {
   try {
@@ -640,7 +613,7 @@ router.get('/finance', requireStaff, async (req, res) => {
 });
 
 // ============================================================
-// BREAKDOWN - Executive Aggregations
+// BREAKDOWN
 // ============================================================
 const STAFF_ONLY_TYPES = [
   'cashflow-list', 'cashflow-by-currency',
@@ -1311,7 +1284,6 @@ router.get('/breakdown', async (req, res) => {
           (c.status === 'open' || c.status === 'under_investigation') && daysSince(c.reportedDate) > 14
         ).length;
 
-        // groups under 3 are merged so one case can't point at one person
         sections = [
           { title: 'By Offense Type', rows: suppressRows(toRows(tally(cases, c => c.offenseType || 'Other')), 3) },
           { title: 'By Department', rows: suppressRows(toRows(tally(cases, c => (c.employee ? c.employee.department : 'Unknown'))), 3) },

@@ -246,8 +246,6 @@ function pickDisciplinaryStatus(dayAge) {
   return 'under_investigation';
 }
 
-// If d is in the future, pull it back to a random moment between floor and NOW.
-// (also catches invalid dates, since NaN <= NOW is false)
 function clampAfter(d, floor) {
   if (d <= NOW) return d;
   const lo = floor.getTime();
@@ -280,7 +278,6 @@ function dateOffsetDays(offset) {
   return d;
 }
 
-// A time of day, N days before today (never later than "now" is the caller's job to check).
 function atTime(daysAgo, hour, minute) {
   const d = new Date(NOW);
   d.setDate(d.getDate() - daysAgo);
@@ -301,25 +298,14 @@ function makeName(gender) {
   return first + ' ' + pick(SURNAMES);
 }
 
-// ============================================================
-// PLAUSIBLE TRANSFER PAIRS
-// Transfers only move between departments with related functions.
-// ============================================================
 const TRANSFER_PAIRS = [
-  ['Nurses', 'Medical'],
-  ['Medical', 'Nurses'],
-  ['Radiography', 'Biomedical Equipment'],
-  ['Biomedical Equipment', 'Radiography'],
-  ['Health Information', 'Accounts'],
-  ['Accounts', 'Health Information'],
-  ['Catering', 'Laundry'],
-  ['Laundry', 'Catering'],
-  ['School of Nursing', 'Nurses'],
-  ['Nurses', 'School of Nursing'],
-  ['School of Midwifery', 'Nurses'],
-  ['Nurses', 'School of Midwifery'],
-  ['Stores', 'Procurement'],
-  ['Procurement', 'Stores'],
+  ['Nurses', 'Medical'], ['Medical', 'Nurses'],
+  ['Radiography', 'Biomedical Equipment'], ['Biomedical Equipment', 'Radiography'],
+  ['Health Information', 'Accounts'], ['Accounts', 'Health Information'],
+  ['Catering', 'Laundry'], ['Laundry', 'Catering'],
+  ['School of Nursing', 'Nurses'], ['Nurses', 'School of Nursing'],
+  ['School of Midwifery', 'Nurses'], ['Nurses', 'School of Midwifery'],
+  ['Stores', 'Procurement'], ['Procurement', 'Stores'],
 ];
 
 function pickTransferPair(fromDept) {
@@ -328,9 +314,6 @@ function pickTransferPair(fromDept) {
   return pick(valid);
 }
 
-// ============================================================
-// CAUSAL HELPERS
-// ============================================================
 async function transitionOrder(orderRequestId, oldStatus, newStatus, changedBy, notes, timestamp) {
   await prisma.orderRequestStatusLog.create({
     data: { orderRequestId, oldStatus, newStatus, changedBy, notes: notes || null, timestamp: timestamp || new Date() },
@@ -351,14 +334,6 @@ async function transitionEmployee(employeeId, oldStatus, newStatus, changedBy, t
   });
 }
 
-// ============================================================
-// MAINTENANCE MODE
-// The seed is a deliberate, destructive maintenance action. It uses its own
-// Prisma client, so per-row change logging is skipped (thousands of rows
-// would drown the audit log). The run is recorded as "started" (row counts
-// before) and "completed" (row counts after) instead. The audit log itself is
-// kept unless --wipe-audit is passed.
-// ============================================================
 const WIPE_AUDIT = process.argv.includes('--wipe-audit');
 const RUN_ID = crypto.randomUUID();
 
@@ -368,7 +343,7 @@ const COUNTED_MODELS = [
   'disciplinaryCase', 'employeeMovement', 'securityIncident', 'gateLog',
   'scanRequest', 'mealDelivery', 'linenMovement', 'mortuaryRecord',
   'patientFile', 'equipment', 'maintenanceLog', 'schoolStudent',
-  'classSchedule', 'auditLog',
+  'classSchedule', 'auditLog', 'transportVehicle', 'transportTrip', 'fuelLog'
 ];
 
 async function snapshotCounts() {
@@ -391,38 +366,25 @@ async function auditSeed(action, summary, before, after) {
   };
 
   await writeAuditRow(req, {
-    action,
-    entity: 'Database',
-    summary,
-    before,
-    after,
-    username: 'system',
-    fullName: 'Seed script (' + osUser + ')',
-    department: 'system',
-    role: 'system',
+    action, entity: 'Database', summary, before, after,
+    username: 'system', fullName: 'Seed script (' + osUser + ')', department: 'system', role: 'system',
   });
 }
 
-// ============================================================
-// MAIN
-// ============================================================
 async function main() {
   console.log('Seeding database with realistic causal chains...');
   console.log('');
 
   try {
-    // MAINTENANCE: record what is about to be wiped
     const beforeCounts = await snapshotCounts();
     if (WIPE_AUDIT) await prisma.auditLog.deleteMany();
-    await auditSeed(
-      'reseed_started',
-      'Database reseed started' + (WIPE_AUDIT ? ' (audit log wiped by --wipe-audit)' : ''),
-      beforeCounts,
-      null
-    );
+    await auditSeed('reseed_started', 'Database reseed started' + (WIPE_AUDIT ? ' (audit log wiped)' : ''), beforeCounts, null);
 
     // CLEAR
     console.log('Clearing all tables...');
+    await prisma.fuelLog.deleteMany();
+    await prisma.transportTrip.deleteMany();
+    await prisma.transportVehicle.deleteMany();
     await prisma.mealDelivery.deleteMany();
     await prisma.cateringWard.deleteMany();
     await prisma.cateringMealType.deleteMany();
@@ -505,6 +467,7 @@ async function main() {
       { username: 'laundry1', password: 'lau123', fullName: 'Laundry Supervisor', department: 'Laundry', role: 'staff', wardId: null },
       { username: 'healthinfo1', password: 'hi123', fullName: 'Records Manager', department: 'Health Information', role: 'staff', wardId: null },
       { username: 'accounts1', password: 'acc123', fullName: 'Accountant', department: 'Accounts', role: 'staff', wardId: null },
+      { username: 'transport1', password: 'trans123', fullName: 'Fleet Manager', department: 'Transport', role: 'staff', wardId: null },
     ];
 
     for (const u of users) {
@@ -755,7 +718,6 @@ async function main() {
       const supplierName = pick(SUPPLIERS);
       const priceUsd = parseFloat((50 + Math.random() * 500).toFixed(2));
       const priceZwg = parseFloat((priceUsd * 25 + Math.random() * 2000).toFixed(2));
-      // still-open orders expect delivery in the future; already-delivered ones can't
       const expectedDeliveryDate = plan.stage === 'ordered'
         ? dateOffsetDays(Math.floor(Math.random() * 14) + 3)
         : clampAfter(new Date(orderedDate.getTime() + (3 + Math.floor(Math.random() * 5)) * 86400000), orderedDate);
@@ -910,7 +872,6 @@ async function main() {
       let status = pickDisciplinaryStatus(daysAgo);
       const reportedDate = daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
 
-      // status can't run ahead of the clock
       const investigationDate = new Date(reportedDate.getTime() + 2 * 86400000);
       const closeDate = new Date(reportedDate.getTime() + 5 * 86400000);
       if ((status === 'resolved' || status === 'dismissed') && closeDate > NOW) status = 'under_investigation';
@@ -952,9 +913,7 @@ async function main() {
     }
     console.log('  Created 60 disciplinary cases');
 
-    // ESTABLISHMENT TARGETS - realistic values
-    // 1 below target (Nurses -4), 1 above target (Medical +10), 10 adequate
-    // 4 departments have no target (IT, Procurement, Stores, HR)
+    // ESTABLISHMENT TARGETS
     console.log('Creating establishment targets...');
     const establishmentTargets = [
       { department: 'Nurses',              minHeadcount: 420, maxHeadcount: 500 },
@@ -974,9 +933,8 @@ async function main() {
       await prisma.establishmentTarget.create({ data: t });
     }
     console.log('  Created ' + establishmentTargets.length + ' establishment targets');
-    console.log('  (No targets set for: IT, Procurement, Stores, HR)');
 
-    // EMPLOYEE MOVEMENTS - respread across time, plausible pairs
+    // EMPLOYEE MOVEMENTS
     console.log('Creating 40 employee movements...');
     const sampleEmployeesForMovement = await prisma.employee.findMany({
       select: { id: true, department: true, wardId: true, hireDate: true, status: true },
@@ -985,13 +943,11 @@ async function main() {
 
     const RESIGNATION_REASONS = ['Better opportunity','Relocation','Health reasons','Family reasons','Further studies','Salary dissatisfaction'];
 
-    // Movement timing spread: 6 today, 4 yesterday, 10 last 7 days, 20 last 30 days
     const movementPlan = [];
     for (let i = 0; i < 6; i++) movementPlan.push({ daysAgo: 0 });
     for (let i = 0; i < 4; i++) movementPlan.push({ daysAgo: 1 });
     for (let i = 0; i < 10; i++) movementPlan.push({ daysAgo: 2 + Math.floor(Math.random() * 5) });
     for (let i = 0; i < 20; i++) movementPlan.push({ daysAgo: 8 + Math.floor(Math.random() * 22) });
-    // Total 40 movements, spread realistically across time
 
     let transfersMade = 0;
     let retirementsMade = 0;
@@ -1010,10 +966,8 @@ async function main() {
       };
 
       if (typeRoll < 0.4) {
-        // TRANSFER - plausible pair only
         const pair = pickTransferPair(emp.department);
         if (!pair) {
-          // No plausible transfer target for this department - skip as resignation instead
           const lastDay = new Date(date);
           lastDay.setDate(lastDay.getDate() + 30);
           movementData.movementType = 'resignation';
@@ -1031,20 +985,16 @@ async function main() {
           movementData.fromWardId = emp.wardId;
           movementData.toDepartment = toDepartment;
           movementData.reason = 'Operational requirement';
-
           if (plan.daysAgo < 30 && emp.status === 'active') {
             await prisma.employee.update({
-              where: { id: emp.id },
-              data: { department: toDepartment, wardId: null },
+              where: { id: emp.id }, data: { department: toDepartment, wardId: null },
             });
           }
           transfersMade++;
         }
       } else if (typeRoll < 0.7) {
-        // RETIREMENT - only for employees hired >5 years ago
         const yearsOfService = Math.floor((NOW - emp.hireDate) / (365.25 * 86400000));
         if (yearsOfService < 5) {
-          // Not eligible - convert to resignation
           const lastDay = new Date(date);
           lastDay.setDate(lastDay.getDate() + 30);
           movementData.movementType = 'resignation';
@@ -1059,14 +1009,12 @@ async function main() {
           movementData.actualDate = date;
           movementData.yearsOfService = yearsOfService;
           movementData.pensionNotes = 'Standard pension arrangement';
-
           if (plan.daysAgo < 30 && emp.status === 'active') {
             await transitionEmployee(emp.id, 'active', 'terminated', 'HR Manager', date);
           }
           retirementsMade++;
         }
       } else {
-        // RESIGNATION
         movementData.movementType = 'resignation';
         movementData.resignationDate = date;
         const lastDay = new Date(date);
@@ -1076,13 +1024,11 @@ async function main() {
         movementData.reason = pick(RESIGNATION_REASONS);
         movementData.exitInterviewDone = Math.random() < 0.6;
         movementData.eligibleForRehire = Math.random() < 0.7;
-
         if (lastDay <= NOW && emp.status === 'active') {
           await transitionEmployee(emp.id, 'active', 'terminated', 'HR Manager', lastDay);
         }
         resignationsMade++;
       }
-
       await prisma.employeeMovement.create({ data: movementData });
     }
     console.log('  Created 40 movements: ' + transfersMade + ' transfers, ' + retirementsMade + ' retirements, ' + resignationsMade + ' resignations');
@@ -1107,7 +1053,6 @@ async function main() {
       let timeOut = null;
       if (hasLeft) {
         const tOut = new Date(timeIn); tOut.setHours(tOut.getHours() + 1 + Math.floor(Math.random() * 4));
-        // exit hasn't happened yet -> still inside
         timeOut = tOut <= NOW ? tOut : null;
       }
       await prisma.gateLog.create({
@@ -1130,7 +1075,7 @@ async function main() {
     }
     console.log('  Created 80 scan requests');
 
-    // CATERING - daily meal service for the last 30 days, up to the current moment
+    // CATERING
     console.log('Creating daily meal deliveries (last 30 days)...');
     const cateringWardRecords = await prisma.cateringWard.findMany();
     const mealTypeRecords = await prisma.cateringMealType.findMany();
@@ -1142,7 +1087,6 @@ async function main() {
     wards.forEach(w => { wardCapacity[w.name] = w.capacity; });
 
     const INPATIENT = ['Ward A', 'Ward B', 'ICU', 'Maternity', 'Surgical', 'Paediatrics'];
-    // One batch per meal service per day. Each batch goes out to several wards.
     const MEAL_SERVICES = [
       { code: 'BRK', meal: 'Breakfast',           wards: INPATIENT,                        hour: 6,  minute: 30, share: [0.6, 0.9] },
       { code: 'LUN', meal: 'Lunch',               wards: INPATIENT,                        hour: 11, minute: 45, share: [0.6, 0.9] },
@@ -1158,13 +1102,12 @@ async function main() {
     for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
       for (const svc of MEAL_SERVICES) {
         const served = atTime(daysAgo, svc.hour, svc.minute);
-        if (served > NOW) continue; // this service hasn't happened yet today
+        if (served > NOW) continue;
 
         const ymd = served.getFullYear() +
           String(served.getMonth() + 1).padStart(2, '0') +
           String(served.getDate()).padStart(2, '0');
         const batchId = 'B-' + ymd + '-' + svc.code;
-        // the service that started in the last 90 minutes is still going out
         const inProgress = (NOW - served) < 90 * 60000;
 
         svc.wards.forEach((wName, idx) => {
@@ -1180,12 +1123,8 @@ async function main() {
           }
 
           mealRows.push({
-            batchId,
-            wardId: cwByName[wName].id,
-            mealTypeId: mtByName[svc.meal].id,
-            quantity,
-            notes: Math.random() < 0.1 ? 'Extra portions' : null,
-            deliveredBy: 'Head Chef',
+            batchId, wardId: cwByName[wName].id, mealTypeId: mtByName[svc.meal].id, quantity,
+            notes: Math.random() < 0.1 ? 'Extra portions' : null, deliveredBy: 'Head Chef',
             status: inProgress && idx >= Math.ceil(svc.wards.length / 2) ? 'prepared' : 'delivered',
             createdAt: t,
           });
@@ -1195,7 +1134,7 @@ async function main() {
     await prisma.mealDelivery.createMany({ data: mealRows });
     console.log('  Created ' + mealRows.length + ' meal delivery records (30 days, up to now)');
 
-    // LAUNDRY - daily linen flow per ward for the last 30 days, up to the current moment
+    // LAUNDRY
     console.log('Creating daily laundry movements (last 30 days)...');
     const linenItems = [
       { name: 'Bed Sheets',   range: [20, 60] },
@@ -1209,11 +1148,9 @@ async function main() {
     const linenRows = [];
     for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
       laundryWards.forEach((ward, wIdx) => {
-        // Clean linen goes out to the ward in the morning, dirty linen comes back in the afternoon.
         const items = [...linenItems].sort(() => Math.random() - 0.5).slice(0, 3);
         items.forEach((item, i) => {
           const quantity = item.range[0] + Math.floor(Math.random() * (item.range[1] - item.range[0] + 1));
-
           const sentAt = atTime(daysAgo, 8, wIdx * 20 + i * 5);
           if (sentAt <= NOW) {
             linenRows.push({
@@ -1222,7 +1159,6 @@ async function main() {
               loggedBy: 'Laundry Supervisor', createdAt: sentAt,
             });
           }
-
           const receivedAt = atTime(daysAgo, 13, wIdx * 20 + i * 5);
           if (receivedAt <= NOW) {
             const roll = Math.random();
@@ -1245,7 +1181,6 @@ async function main() {
     for (let i = 0; i < 25; i++) {
       const date = randomDate(START_DATE, NOW, 6, 20);
       const releaseDate = new Date(date.getTime() + 86400000);
-      // can't be released before the release has happened
       const isReleased = i < 20 && releaseDate <= NOW;
       await prisma.mortuaryRecord.create({
         data: {
@@ -1270,7 +1205,6 @@ async function main() {
       const checkedOutAt = daysAgo === 0 ? todayAtHour(8, 17) : randomDate(START_DATE, NOW, 8, 17);
 
       const returnDate = new Date(checkedOutAt.getTime() + 86400000);
-      // a file can't be returned before the return has happened
       const isReturned = wantReturned && returnDate <= NOW;
 
       await prisma.patientFile.create({
@@ -1349,6 +1283,110 @@ async function main() {
     }
     console.log('  Created 100 students and 13 classes');
 
+    // TRANSPORT & LOGISTICS (NEW)
+    console.log('Creating Fleet, Trips, and Fuel logs...');
+    
+    // 1. Vehicles
+    const vehicleTypes = ['Ambulance', 'Patient Transfer', 'Staff Bus', 'Utility'];
+    const vehicleStatuses = ['available', 'dispatched', 'maintenance', 'out_of_service'];
+    const drivers = ['T. Moyo', 'S. Ndlovu', 'F. Dube', 'R. Sibanda', 'K. Mhlanga', 'P. Nkomo'];
+    
+    const vehiclesData = [
+      { regNumber: 'AAB-1234', type: 'Ambulance', status: 'available', odometer: 145000 },
+      { regNumber: 'AAB-5678', type: 'Ambulance', status: 'dispatched', odometer: 89000 },
+      { regNumber: 'AAC-9012', type: 'Ambulance', status: 'maintenance', odometer: 210000 },
+      { regNumber: 'ADB-3456', type: 'Patient Transfer', status: 'available', odometer: 62000 },
+      { regNumber: 'ADB-7890', type: 'Patient Transfer', status: 'available', odometer: 55000 },
+      { regNumber: 'STA-1111', type: 'Staff Bus', status: 'available', odometer: 120000 },
+      { regNumber: 'STA-2222', type: 'Staff Bus', status: 'dispatched', odometer: 118000 },
+      { regNumber: 'UTL-3333', type: 'Utility', status: 'available', odometer: 34000 },
+      { regNumber: 'UTL-4444', type: 'Utility', status: 'out_of_service', odometer: 250000 },
+      { regNumber: 'AMB-5555', type: 'Ambulance', status: 'available', odometer: 15000 },
+    ];
+    
+    const createdVehicles = [];
+    for (const v of vehiclesData) {
+      const veh = await prisma.transportVehicle.create({ data: v });
+      createdVehicles.push(veh);
+    }
+
+    // 2. Trips (Past 30 days)
+    console.log('  Creating Trip History...');
+    const tripDestinations = [
+      'Parirenyatwa Hospital', 'Harare Central Hospital', 'Chitungwiza Central', 
+      'Local Clinic', 'Ward A to Theatre', 'ICU to Radiology', 'Incident Scene', 
+      'Airport Transfer', 'Staff Pickup Route 1'
+    ];
+    const tripTypes = ['Emergency', 'Inter-facility Transfer', 'Routine'];
+    
+    for (let i = 0; i < 120; i++) {
+      // Random time in the last 30 days
+      const dispatchDate = randomDate(dateOffsetDays(-30), NOW, 0, 23);
+      const vehicle = pick(createdVehicles);
+      
+      // Determine duration (15 mins to 4 hours)
+      const durationMins = 15 + Math.floor(Math.random() * 225);
+      const completeDate = new Date(dispatchDate.getTime() + durationMins * 60000);
+      
+      // Don't create trips that end in the future
+      if (completeDate > NOW) continue;
+
+      const isEmergency = Math.random() < 0.2;
+      
+      await prisma.transportTrip.create({
+        data: {
+          vehicleId: vehicle.id,
+          tripType: isEmergency ? 'Emergency' : pick(tripTypes),
+          destination: pick(tripDestinations),
+          patientName: isEmergency ? makeName('M') : null,
+          dispatchedAt: dispatchDate,
+          completedAt: completeDate,
+          status: 'completed',
+          notes: isEmergency ? 'Code red response' : null
+        }
+      });
+
+      // Add odometer mileage for the trip (10 to 80 km)
+      const kmDriven = 10 + Math.floor(Math.random() * 70);
+      await prisma.transportVehicle.update({
+        where: { id: vehicle.id },
+        data: { odometer: { increment: kmDriven } }
+      });
+    }
+
+    // 3. Fuel Logs (Every 3-5 days per vehicle)
+    console.log('  Creating Fuel History...');
+    for (const vehicle of createdVehicles) {
+      let currentOdo = vehicle.odometer - 1500; // Start tracking fuel from 1500km ago
+      if (currentOdo < 0) currentOdo = 0;
+      
+      let daysAgo = 30;
+      while (daysAgo > 0) {
+        const logDate = randomDate(dateOffsetDays(-daysAgo), dateOffsetDays(-daysAgo + 4), 6, 18);
+        
+        const liters = 40 + Math.floor(Math.random() * 40); // 40-80L
+        const isUsd = Math.random() < 0.7; // Mostly USD
+        const cost = isUsd ? liters * 1.55 : liters * 20; // Fake exchange rate
+        
+        currentOdo += (liters * 5) + Math.floor(Math.random() * 20); // roughly 5km per liter
+        
+        await prisma.fuelLog.create({
+          data: {
+            vehicleId: vehicle.id,
+            liters: liters,
+            cost: parseFloat(cost.toFixed(2)),
+            currency: isUsd ? 'USD' : 'ZWG',
+            odometerAtFill: currentOdo,
+            loggedBy: pick(drivers),
+            createdAt: logDate
+          }
+        });
+
+        daysAgo -= (4 + Math.floor(Math.random() * 3));
+      }
+    }
+    console.log('  Created Transport data');
+
     // ASSERTIONS
     console.log('');
     console.log('Running causal chain assertions...');
@@ -1402,8 +1440,12 @@ async function main() {
     const discWithoutLogs = await prisma.disciplinaryCase.count({ where: { statusLogs: { none: {} } } });
     assert('Every disciplinary case has at least one status log', discWithoutLogs === 0, 'missing: ' + discWithoutLogs);
 
+    // TRANSPORT ASSERTIONS
+    assert('Transport vehicles exist', (await prisma.transportVehicle.count()) > 0);
+    assert('Transport trips recorded', (await prisma.transportTrip.count()) > 0);
+    assert('Fuel logs recorded', (await prisma.fuelLog.count()) > 0);
+
     // No event timestamp may be in the future
-    // (planned dates like targets, next service, expected delivery, last working day, next review are excluded on purpose)
     const nowCheck = new Date();
     const futureChecks = [
       ['Patient.admissionDate', prisma.patient.count({ where: { admissionDate: { gt: nowCheck } } })],
@@ -1435,19 +1477,20 @@ async function main() {
       ['PatientFile.checkedOutAt', prisma.patientFile.count({ where: { checkedOutAt: { gt: nowCheck } } })],
       ['PatientFile.returnedAt', prisma.patientFile.count({ where: { returnedAt: { gt: nowCheck } } })],
       ['MaintenanceLog.loggedAt', prisma.maintenanceLog.count({ where: { loggedAt: { gt: nowCheck } } })],
+      ['TransportTrip.dispatchedAt', prisma.transportTrip.count({ where: { dispatchedAt: { gt: nowCheck } } })],
+      ['TransportTrip.completedAt', prisma.transportTrip.count({ where: { completedAt: { gt: nowCheck } } })],
+      ['FuelLog.createdAt', prisma.fuelLog.count({ where: { createdAt: { gt: nowCheck } } })],
     ];
     const futureCounts = await Promise.all(futureChecks.map(c => c[1]));
     futureChecks.forEach((c, idx) => {
       assert('No future dates in ' + c[0], futureCounts[idx] === 0, 'future rows: ' + futureCounts[idx]);
     });
 
-    // Cause before effect: nobody dies before being admitted
     const deathLogs = await prisma.statusLog.findMany({ where: { newStatus: 'deceased' }, select: { patientId: true, timestamp: true } });
     const admissionById = new Map((await prisma.patient.findMany({ select: { id: true, admissionDate: true } })).map(p => [p.id, p.admissionDate]));
     const badDeaths = deathLogs.filter(l => l.timestamp < admissionById.get(l.patientId));
     assert('No patient dies before admission', badDeaths.length === 0, 'bad rows: ' + badDeaths.length);
 
-    // Portals that show "today" must not look empty
     const dayStart = new Date(new Date().setHours(0, 0, 0, 0));
     const weekAgo = new Date(Date.now() - 7 * 86400000);
     assert('Catering has deliveries in the last 7 days', (await prisma.mealDelivery.count({ where: { createdAt: { gte: weekAgo } } })) > 0);
@@ -1467,7 +1510,6 @@ async function main() {
       else { console.log('  [FAIL] ' + a.name + (a.detail ? ' - ' + a.detail : '')); failures++; }
     }
 
-    // MAINTENANCE: record the outcome
     await auditSeed(
       failures > 0 ? 'reseed_completed_with_failures' : 'reseed_completed',
       'Database reseed finished (' + (failures > 0 ? failures + ' assertion(s) failed' : 'all assertions passed') + ')',
@@ -1481,7 +1523,6 @@ async function main() {
       process.exit(1);
     }
 
-    // SUMMARY
     console.log('');
     console.log('---');
     console.log('DATABASE SEEDED SUCCESSFULLY');
@@ -1513,6 +1554,9 @@ async function main() {
       'Maintenance Logs': await prisma.maintenanceLog.count(),
       'School Students': await prisma.schoolStudent.count(),
       'Class Schedules': await prisma.classSchedule.count(),
+      'Transport Vehicles': await prisma.transportVehicle.count(),
+      'Transport Trips': await prisma.transportTrip.count(),
+      'Fuel Logs': await prisma.fuelLog.count(),
     };
     Object.entries(totals).forEach(([key, val]) => console.log('  ' + key.padEnd(24) + ': ' + val));
 
@@ -1542,6 +1586,7 @@ async function main() {
     console.log('  Laundry:             laundry1 / lau123');
     console.log('  Health Information:  healthinfo1 / hi123');
     console.log('  Accounts:            accounts1 / acc123');
+    console.log('  Transport:           transport1 / trans123');
     console.log('  Super Admin:         Admin / (your configured password)');
     console.log('');
     console.log('Ready - every action on every portal should succeed first try.');

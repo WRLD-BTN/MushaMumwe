@@ -1,0 +1,111 @@
+/* Phone layout for the live board.
+   Linked with media="(max-width: 768px)", so the laptop view never sees it. */
+
+html, body { overflow-x: hidden; }
+
+/* ---------- header ---------- */
+.topbar { position: sticky; top: 0; z-index: 60; padding: 10px 14px !important; }
+#boardTitle { font-size: 14px !important; line-height: 1.25 !important; letter-spacing: 0.3px !important; }
+#clock { font-size: 12px !important; }
+
+/* ---------- bottom tab bar (built by js/mobile.js) ---------- */
+#mTabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
+  display: flex; gap: 4px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: var(--m-surface);
+  border-top: 1px solid var(--m-line);
+  box-shadow: 0 -8px 20px rgba(0, 0, 0, 0.12);
+}
+#mTabs[hidden] { display: none; }
+#mTabs button {
+  position: relative; flex: 1;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 7px 0 6px;
+  border: 0; border-radius: 12px;
+  background: transparent; color: var(--m-muted);
+  font-family: inherit; font-size: 10px; font-weight: 700; line-height: 1;
+  letter-spacing: 0.5px; text-transform: uppercase;
+  cursor: pointer;
+}
+#mTabs .m-ico svg {
+  width: 22px; height: 22px; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#mTabs button.active { color: var(--m-primary); background: var(--m-primary-soft); }
+#mTabs button.active::before {
+  content: ""; position: absolute; top: -7px; left: 28%; right: 28%;
+  height: 3px; border-radius: 0 0 3px 3px; background: var(--m-gold);
+}
+#mTabs .m-badge {
+  display: none; position: absolute; top: 1px; left: calc(50% + 6px);
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--m-red); color: #fff;
+  font-size: 10px; font-style: normal; line-height: 16px; text-align: center;
+}
+#mTabs .m-badge.on { display: block; }
+
+body[data-mtab] { padding-bottom: calc(78px + env(safe-area-inset-bottom)) !important; }
+
+/* ---------- one bundle at a time (only after mobile.js has set data-mtab) ---------- */
+body[data-mtab] [data-mgroup] { display: none !important; }
+body[data-mtab="home"] [data-mgroup="home"],
+body[data-mtab="clinical"] [data-mgroup="clinical"],
+body[data-mtab="clinical"] [data-mgroup="period"],
+body[data-mtab="admin"] [data-mgroup="admin"],
+body[data-mtab="admin"] [data-mgroup="period"],
+body[data-mtab="ops"] [data-mgroup="ops"],
+body[data-mtab="live"] [data-mgroup="live"] { display: block !important; }
+body[data-mtab] .footer-note { display: none !important; }
+
+/* ---------- spacing ---------- */
+body > div[data-mgroup] { padding: 12px 14px 0 14px !important; }
+[data-mgroup] div[style*="padding: 20px 22px"] { padding: 14px !important; border-radius: 16px !important; }
+
+/* the period selector becomes a compact pill row */
+[data-mgroup="period"] > div {
+  margin: 0 !important; padding: 10px 12px !important;
+  border: 1.5px solid var(--m-line) !important; border-radius: 14px !important;
+}
+.range-btn-period { padding: 9px 16px !important; font-size: 12px !important; }
+
+/* ---------- grids: two columns, a lone last card spans the row ---------- */
+[data-mgroup] div[style*="repeat(3, 1fr)"],
+[data-mgroup] div[style*="repeat(4, 1fr)"],
+[data-mgroup] div[style*="repeat(6, 1fr)"] {
+  grid-template-columns: repeat(2, 1fr) !important;
+  gap: 10px !important;
+}
+[data-mgroup] div[style*="repeat(3, 1fr)"] > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+#departmentGrid { grid-template-columns: 1fr !important; }
+
+/* ---------- cards and numbers ---------- */
+.widget-stat, .stat, .clickable-card { padding: 12px !important; border-radius: 14px !important; }
+.widget-number { font-size: 34px !important; }
+[data-mgroup] [style*="font-size: 36px"] { font-size: 30px !important; }
+[data-mgroup] [style*="font-size: 32px"] { font-size: 26px !important; }
+[data-mgroup] [style*="font-size: 28px"] { font-size: 22px !important; }
+[data-mgroup] [style*="font-size: 24px"] { font-size: 20px !important; }
+.morning-brief-card { padding: 14px 16px !important; }
+.brief-content { font-size: 14px !important; line-height: 1.7 !important; }
+
+/* ---------- live feed uses the full page height ---------- */
+#activityFeed { max-height: none !important; }
+.activity-row { word-break: break-word; }
+
+/* ---------- modals become bottom sheets ---------- */
+.patient-modal.active {
+  position: fixed !important;
+  top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+  width: 100% !important; max-width: 100% !important;
+  height: auto !important; max-height: 88vh !important;
+  margin: 0 !important; transform: none !important;
+  border-radius: 18px 18px 0 0 !important;
+  overflow: hidden;
+}
+.patient-modal.active .patient-modal-body {
+  max-height: calc(88vh - 120px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}

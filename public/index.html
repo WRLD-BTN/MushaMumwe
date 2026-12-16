@@ -8,14 +8,91 @@
   <link rel="icon" href="/logo.jpg" type="image/jpeg">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme-emerald.css">
+  <link rel="stylesheet" href="mobile.css" media="(max-width: 768px)">
 
   <style>
+    /* ============================================================
+       HEADER GLOW & LOGO
+       ============================================================ */
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand-logo {
+      height: 52px;
+      width: auto;
+      object-fit: contain;
+      border-radius: 4px;
+    }
+
+    #boardTitle {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      margin: 0;
+      color: var(--m-gold, #e6b93a) !important;
+      text-shadow: 
+        0 0 10px rgba(230, 185, 58, 0.6),
+        0 0 20px rgba(230, 185, 58, 0.4),
+        0 0 40px rgba(230, 185, 58, 0.2);
+      animation: goldGlow 3s ease-in-out infinite alternate;
+    }
+
+    @keyframes goldGlow {
+      from {
+        text-shadow: 0 0 10px rgba(230, 185, 58, 0.6), 0 0 20px rgba(230, 185, 58, 0.4), 0 0 40px rgba(230, 185, 58, 0.2);
+      }
+      to {
+        text-shadow: 0 0 15px rgba(230, 185, 58, 0.9), 0 0 30px rgba(230, 185, 58, 0.6), 0 0 60px rgba(230, 185, 58, 0.4);
+      }
+    }
+
+    .brand-subtitle {
+      font-size: 12px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      margin-top: 4px;
+      color: #ff4a4a !important;
+      text-shadow: 
+        0 0 8px rgba(255, 74, 74, 0.6),
+        0 0 16px rgba(255, 74, 74, 0.4);
+      animation: redGlow 2s ease-in-out infinite alternate;
+    }
+
+    @keyframes redGlow {
+      from {
+        text-shadow: 0 0 8px rgba(255, 74, 74, 0.6), 0 0 16px rgba(255, 74, 74, 0.4);
+      }
+      to {
+        text-shadow: 0 0 12px rgba(255, 74, 74, 0.9), 0 0 24px rgba(255, 74, 74, 0.6);
+      }
+    }
+
+    /* ============================================================
+       MOBILE HEADER ADJUSTMENTS
+       ============================================================ */
+    @media (max-width: 768px) {
+      .topbar { padding: 10px 14px !important; gap: 8px !important; }
+      .brand { gap: 10px !important; }
+      .brand-logo { height: 36px !important; }
+      #boardTitle { font-size: 15px !important; letter-spacing: -0.5px !important; }
+      .brand-subtitle { font-size: 9px !important; letter-spacing: 0.5px !important; }
+      .clock { font-size: 12px !important; min-width: 80px !important; }
+      .sync-text { font-size: 9px !important; }
+    }
+
+    /* ============================================================
+       GLOWING BUTTONS & MODALS
+       ============================================================ */
     @keyframes redGoldGlow {
       0% { box-shadow: 0 0 2px #dc2626, 0 0 2px #d97706; border-color: #dc2626; }
       50% { box-shadow: 0 0 10px #dc2626, 0 0 18px #d97706; border-color: #d97706; }
       100% { box-shadow: 0 0 2px #dc2626, 0 0 2px #d97706; border-color: #dc2626; }
     }
-
     .glow-btn {
       animation: redGoldGlow 2s infinite ease-in-out;
       border: 1.5px solid #dc2626;
@@ -23,275 +100,82 @@
       transition: all 0.3s ease;
       cursor: pointer;
     }
-
     [data-theme="light"] .glow-btn { color: #991b1b; background: #fef2f2; }
     [data-theme="dark"] .glow-btn { color: #fca5a5; background: #450a0a; }
+    .glow-btn:hover { animation: none; box-shadow: 0 0 15px rgba(217, 119, 6, 0.6) !important; border-color: #b45309 !important; }
 
-    .glow-btn:hover {
-      animation: none;
-      box-shadow: 0 0 15px rgba(217, 119, 6, 0.6) !important;
-      border-color: #b45309 !important;
-    }
-
-    #installModal {
-      display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0,0,0,0.6); z-index: 9999;
-      align-items: center; justify-content: center;
-    }
+    #installModal { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.6); z-index: 9999; align-items: center; justify-content: center; }
     #installModal.active { display: flex; }
-    .install-box {
-      background: var(--surface); color: var(--text); padding: 24px; border-radius: 12px;
-      max-width: 420px; width: 90%; box-shadow: 0 10px 25px rgba(0,0,0,0.3);
-      text-align: center;
-    }
+    .install-box { background: var(--surface); color: var(--text); padding: 24px; border-radius: 12px; max-width: 420px; width: 90%; box-shadow: 0 10px 25px rgba(0,0,0,0.3); text-align: center; }
     .install-box h3 { margin-top: 0; color: var(--primary); font-size: 20px; margin-bottom: 12px; }
     .install-box p { font-size: 14px; line-height: 1.5; margin-bottom: 16px; color: var(--text-muted); }
     .install-box ul { text-align: left; font-size: 14px; padding-left: 20px; margin-bottom: 20px; line-height: 1.6; color: var(--text); }
-    .install-box button {
-      background: var(--primary); color: white; border: none; padding: 10px 24px;
-      border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer;
-    }
+    .install-box button { background: var(--primary); color: white; border: none; padding: 10px 24px; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; }
     .install-box button:hover { background: var(--primary-hover); }
 
-    .hamburger-btn {
-      display: none;
-      background: transparent;
-      border: 1.5px solid var(--board-line);
-      color: var(--board-text);
-      width: 40px;
-      height: 40px;
-      border-radius: 6px;
-      cursor: pointer;
-      padding: 0;
-      align-items: center;
-      justify-content: center;
-      transition: all 0.15s;
-    }
+    .hamburger-btn { display: none; background: transparent; border: 1.5px solid var(--board-line); color: var(--board-text); width: 40px; height: 40px; border-radius: 6px; cursor: pointer; padding: 0; align-items: center; justify-content: center; transition: all 0.15s; }
     .hamburger-btn:hover { border-color: var(--primary); }
-    .hamburger-btn-inner {
-      display: block;
-      width: 18px;
-      height: 2px;
-      background: currentColor;
-      border-radius: 1px;
-      position: relative;
-    }
-    .hamburger-btn-inner::before,
-    .hamburger-btn-inner::after {
-      content: '';
-      position: absolute;
-      left: 0;
-      width: 18px;
-      height: 2px;
-      background: currentColor;
-      border-radius: 1px;
-    }
+    .hamburger-btn-inner { display: block; width: 18px; height: 2px; background: currentColor; border-radius: 1px; position: relative; }
+    .hamburger-btn-inner::before, .hamburger-btn-inner::after { content: ''; position: absolute; left: 0; width: 18px; height: 2px; background: currentColor; border-radius: 1px; }
     .hamburger-btn-inner::before { top: -6px; }
-    .hamburger-btn-inner::after  { top: 6px; }
+    .hamburger-btn-inner::after { top: 6px; }
 
-    .header-secondary {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 10px 28px;
-      background: var(--board-surface);
-      border-bottom: 1px solid var(--board-line);
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-
-    .mobile-menu-panel {
-      display: none;
-      position: fixed;
-      top: 0; left: 0; right: 0;
-      z-index: 100;
-      background: var(--board-surface);
-      border-bottom: 1px solid var(--board-line);
-      padding: 16px 20px;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.15);
-    }
+    .header-secondary { display: flex; justify-content: space-between; align-items: center; padding: 10px 28px; background: var(--board-surface); border-bottom: 1px solid var(--board-line); flex-wrap: wrap; gap: 10px; }
+    .mobile-menu-panel { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 100; background: var(--board-surface); border-bottom: 1px solid var(--board-line); padding: 16px 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); }
     .mobile-menu-panel.active { display: block; }
-    .mobile-menu-backdrop {
-      display: none;
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,0.4);
-      z-index: 99;
-    }
+    .mobile-menu-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 99; }
     .mobile-menu-backdrop.active { display: block; }
 
-    @media (max-width: 768px) {
-      .hamburger-btn { display: inline-flex; }
-      .header-secondary { display: none; }
-    }
-    @media (min-width: 769px) {
-      .mobile-menu-panel, .mobile-menu-backdrop { display: none !important; }
-    }
+    @media (max-width: 768px) { .hamburger-btn { display: inline-flex; } .header-secondary { display: none; } }
+    @media (min-width: 769px) { .mobile-menu-panel, .mobile-menu-backdrop { display: none !important; } }
 
-    .morning-brief-card {
-      position: relative;
-      background: linear-gradient(135deg, var(--board-surface) 0%, var(--board-surface-2) 100%);
-      border: 1.5px solid var(--board-line);
-      border-radius: 10px;
-      padding: 20px 24px;
-      overflow: hidden;
-      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
-    }
-    .brief-accent-bar {
-      position: absolute;
-      top: 0; left: 0; bottom: 0;
-      width: 6px;
-      background: linear-gradient(to bottom, #dc2626, #ea580c);
-    }
-    .brief-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--board-line);
-    }
-    .brief-title {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      color: var(--board-text);
-    }
-    .pulsing-dot {
-      width: 8px;
-      height: 8px;
-      background-color: #dc2626;
-      border-radius: 50%;
-      box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7);
-      animation: pulse-red 2s infinite;
-    }
-    @keyframes pulse-red {
-      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); }
-      70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); }
-      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
-    }
-    .brief-timestamp {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--board-muted);
-      font-weight: 600;
-    }
-    .brief-content {
-      font-size: 15px;
-      line-height: 1.8;
-      color: var(--board-text);
-      font-weight: 500;
-    }
-    .brief-stat {
-      font-weight: 900;
-      font-size: 16px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      margin: 0 2px;
-    }
+    /* ============================================================
+       OTHER STYLES
+       ============================================================ */
+    .morning-brief-card { position: relative; background: linear-gradient(135deg, var(--board-surface) 0%, var(--board-surface-2) 100%); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 24px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
+    .brief-accent-bar { position: absolute; top: 0; left: 0; bottom: 0; width: 6px; background: linear-gradient(to bottom, #dc2626, #ea580c); }
+    .brief-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--board-line); }
+    .brief-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: var(--board-text); }
+    .pulsing-dot { width: 8px; height: 8px; background-color: #dc2626; border-radius: 50%; box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); animation: pulse-red 2s infinite; }
+    @keyframes pulse-red { 0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); } 70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); } 100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); } }
+    .brief-timestamp { font-family: var(--font-mono); font-size: 11px; color: var(--board-muted); font-weight: 600; }
+    .brief-content { font-size: 15px; line-height: 1.8; color: var(--board-text); font-weight: 500; }
+    .brief-stat { font-weight: 900; font-size: 16px; padding: 2px 6px; border-radius: 4px; margin: 0 2px; }
     .brief-stat.critical { color: #dc2626; background: rgba(220, 38, 38, 0.1); }
     .brief-stat.warning  { color: #d97706; background: rgba(217, 119, 6, 0.1); }
     .brief-stat.success  { color: #16a34a; background: rgba(22, 163, 74, 0.1); }
-
-    .breakdown-list-item {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 4px 12px;
-      padding: 10px 12px;
-      margin-bottom: 6px;
-      background: var(--board-surface-2);
-      border: 1.5px solid var(--board-line);
-      border-left: 3px solid var(--board-line);
-      border-radius: 6px;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .breakdown-list-item:hover {
-      border-color: var(--primary);
-      border-left-color: var(--primary);
-      background: var(--board-surface);
-    }
-    .breakdown-list-item.critical { border-left-color: #dc2626; }
-    .breakdown-list-item.warning  { border-left-color: #ea580c; }
-    .breakdown-list-item.success  { border-left-color: #16a34a; }
-    .breakdown-list-label {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--board-text);
-    }
-    .breakdown-list-value {
-      font-size: 13px;
-      font-weight: 800;
-      color: var(--board-text);
-      text-align: right;
-      white-space: nowrap;
-    }
-    .breakdown-list-meta {
-      grid-column: 1 / -1;
-      font-size: 11px;
-      color: var(--board-muted);
-      line-height: 1.4;
-    }
-
-    .snapshot-badge {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      background: var(--board-surface-2);
-      color: var(--board-muted);
-      padding: 2px 6px;
-      border-radius: 4px;
-      margin-left: 6px;
-      border: 1px solid var(--board-line);
-    }
+    .snapshot-badge { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; background: var(--board-surface-2); color: var(--board-muted); padding: 2px 6px; border-radius: 4px; margin-left: 6px; border: 1px solid var(--board-line); }
   </style>
 
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW failed:', err));
-      });
+      window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW failed:', err)); });
     }
-
     let deferredPrompt;
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredPrompt = e;
-    });
-
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; });
     function installApp() {
       if (deferredPrompt) {
         deferredPrompt.prompt();
         deferredPrompt.userChoice.then((choiceResult) => {
-          if (choiceResult.outcome === 'accepted') {
-            console.log('User accepted the A2HS prompt');
-          }
+          if (choiceResult.outcome === 'accepted') { console.log('User accepted the A2HS prompt'); }
           deferredPrompt = null;
         });
-      } else {
-        document.getElementById('installModal').classList.add('active');
-      }
+      } else { document.getElementById('installModal').classList.add('active'); }
     }
-
-    function toggleMobileMenu() {
-      document.getElementById('mobileMenuPanel').classList.toggle('active');
-      document.getElementById('mobileMenuBackdrop').classList.toggle('active');
-    }
-    function closeMobileMenu() {
-      document.getElementById('mobileMenuPanel').classList.remove('active');
-      document.getElementById('mobileMenuBackdrop').classList.remove('active');
-    }
+    function toggleMobileMenu() { document.getElementById('mobileMenuPanel').classList.toggle('active'); document.getElementById('mobileMenuBackdrop').classList.toggle('active'); }
+    function closeMobileMenu() { document.getElementById('mobileMenuPanel').classList.remove('active'); document.getElementById('mobileMenuBackdrop').classList.remove('active'); }
   </script>
 </head>
 <body class="live-board">
 
   <div class="topbar">
+    <!-- BRAND: LOGO + GLOWING TITLE + RED SUBTITLE -->
     <div class="brand">
-      <h1 id="boardTitle">SALLY MUGABE CENTRAL HOSPITAL</h1>
+      <img src="/logo.jpg" alt="Hospital Logo" class="brand-logo" onerror="this.style.display='none'">
+      <div>
+        <h1 id="boardTitle">SALLY MUGABE CENTRAL HOSPITAL</h1>
+        <div class="brand-subtitle">DEPARTMENT DASHBOARD</div>
+      </div>
     </div>
     <div style="display: flex; align-items: center; gap: 10px;">
       <div class="pulse-wrap">
@@ -361,19 +245,16 @@
         <div class="widget-label" style="margin-top: 8px;">Patients In Care</div>
         <div id="statPatientsTrend" style="font-size: 12px; margin-top: 8px; font-weight: 700;">-</div>
       </div>
-
       <div class="widget-stat clickable-card" onclick="openBreakdown('employees-list')" style="padding: 18px; background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 8px;">
         <div class="widget-number" id="statEmployees" style="color: var(--primary);">-</div>
         <div class="widget-label" style="margin-top: 8px;">Employees Active</div>
         <div id="statEmployeesTrend" style="font-size: 12px; margin-top: 8px; font-weight: 700;">-</div>
       </div>
-
       <div class="widget-stat pending clickable-card" onclick="openBreakdown('tenders-list', { status: 'pending' })" style="padding: 18px; background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 8px;">
         <div class="widget-number" id="statTenders" style="color: var(--status-treatment);">-</div>
         <div class="widget-label" style="margin-top: 8px;">Pending Tenders</div>
         <div id="statTendersTrend" style="font-size: 12px; margin-top: 8px; font-weight: 700;">-</div>
       </div>
-
       <div class="widget-stat" id="alertsTile" style="padding: 18px; background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 8px; cursor: pointer;" onclick="openAlertsModal()">
         <div class="widget-number" id="statAlerts" style="color: #dc2626;">-</div>
         <div class="widget-label" style="margin-top: 8px;">Alerts</div>
@@ -408,7 +289,7 @@
     </div>
   </div>
 
-  <!-- PERIOD SELECTOR (Time-windowed sections only) -->
+  <!-- PERIOD SELECTOR -->
   <div style="padding: 32px 28px 0 28px;">
     <div style="background: var(--board-surface-2); border-top: 1.5px solid var(--board-line); border-bottom: 1.5px solid var(--board-line); padding: 12px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 -28px; padding-left: 28px;">
       <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: var(--board-muted);">Time Range for Clinical, Finance & HR:</span>
@@ -418,7 +299,7 @@
     </div>
   </div>
 
-  <!-- CLINICAL OUTCOMES (Time Windowed) -->
+  <!-- CLINICAL OUTCOMES -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 8px;">
@@ -434,7 +315,6 @@
             <div id="trendAdmitted" style="font-size: 13px; font-weight: 700;">-</div>
           </div>
         </div>
-
         <div class="clickable-card" onclick="openBreakdown('discharged-list')" style="padding: 16px 18px; background: var(--board-surface-2); border: 1.5px solid var(--board-line); border-radius: 8px;">
           <div style="display: flex; justify-content: space-between; align-items: start;">
             <div>
@@ -444,7 +324,6 @@
             <div id="trendDischarged" style="font-size: 13px; font-weight: 700;">-</div>
           </div>
         </div>
-
         <div onclick="openDeathsModal()" style="padding: 16px 18px; background: var(--board-surface-2); border: 1.5px solid var(--board-line); border-radius: 8px; cursor: pointer;" title="Click for breakdown">
           <div style="display: flex; justify-content: space-between; align-items: start;">
             <div>
@@ -458,7 +337,7 @@
     </div>
   </div>
 
-  <!-- PROJECTS (Snapshot) -->
+  <!-- PROJECTS -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 14px;">
@@ -485,7 +364,7 @@
     </div>
   </div>
 
-  <!-- FINANCE (Time Windowed) -->
+  <!-- FINANCE -->
   <div style="padding: 20px 28px 0 28px;">
     <div id="financeSection" style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
@@ -509,7 +388,7 @@
     </div>
   </div>
 
-  <!-- ESTABLISHMENT (Time Windowed movements, Snapshot headcount) -->
+  <!-- ESTABLISHMENT -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 12px;">
@@ -556,7 +435,7 @@
     </div>
   </div>
 
-  <!-- LABOUR RELATIONS (Time Windowed) -->
+  <!-- LABOUR RELATIONS -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 14px;">
@@ -591,7 +470,7 @@
     </div>
   </div>
 
-  <!-- INVENTORY (Snapshot) -->
+  <!-- INVENTORY -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 14px;">
@@ -618,7 +497,7 @@
     </div>
   </div>
 
-  <!-- SYSTEM (Snapshot) -->
+  <!-- SYSTEM -->
   <div style="padding: 20px 28px 0 28px;">
     <div style="background: var(--board-surface); border: 1.5px solid var(--board-line); border-radius: 10px; padding: 20px 22px;">
       <div style="margin-bottom: 14px;">
@@ -698,7 +577,7 @@
     Live data from database via REST and Socket.io - real-time updates enabled
   </div>
 
-  <!-- ALERTS MODAL -->
+  <!-- MODALS -->
   <div id="alertsModalBackdrop" class="patient-modal-backdrop" onclick="closeAlertsModal()"></div>
   <div id="alertsModal" class="patient-modal">
     <div class="patient-modal-head">
@@ -709,7 +588,6 @@
     <div class="patient-modal-footer">Click any row for the specific records</div>
   </div>
 
-  <!-- DEATHS BREAKDOWN MODAL -->
   <div id="deathsModalBackdrop" class="patient-modal-backdrop" onclick="closeDeathsModal()"></div>
   <div id="deathsModal" class="patient-modal">
     <div class="patient-modal-head">
@@ -720,7 +598,6 @@
     <div class="patient-modal-footer">Aggregated data only - no patient identities shown</div>
   </div>
 
-  <!-- BREAKDOWN MODAL -->
   <div id="breakdownModalBackdrop" class="patient-modal-backdrop" onclick="closeBreakdownModal()"></div>
   <div id="breakdownModal" class="patient-modal">
     <div class="patient-modal-head">
@@ -736,23 +613,21 @@
     <div class="patient-modal-footer">Click outside or press ESC to close</div>
   </div>
 
-  <!-- CUSTOM INSTALL MODAL -->
   <div id="installModal">
     <div class="install-box">
       <h3>Install the SMCH App</h3>
       <p>Because you are on a local network (HTTP), your browser requires a manual step to add the app to your home screen or desktop.</p>
-
       <ul>
         <li><strong>On Android/Chrome:</strong> Tap the 3 dots and select <strong>"Add to Home screen"</strong>.</li>
         <li><strong>On iPhone/Safari:</strong> Tap the Share icon and select <strong>"Add to Home Screen"</strong>.</li>
         <li><strong>On PC/Chrome:</strong> Click the 3 dots and select <strong>"Install App"</strong>.</li>
       </ul>
-
       <button onclick="document.getElementById('installModal').classList.remove('active')">Got it</button>
     </div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="js/liveboard.js"></script>
+  <script src="js/mobile.js"></script>
 </body>
 </html>

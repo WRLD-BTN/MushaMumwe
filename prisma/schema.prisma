@@ -9,8 +9,12 @@ datasource db {
 
 model Ward {
   id        Int       @id @default(autoincrement())
-  name      String
+  name      String    @unique
   capacity  Int
+  status    String    @default("active")
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @default(now())
   patients  Patient[]
   employees Employee[]
 }
@@ -46,7 +50,7 @@ model Patient {
   causeOfDeath        String?
 
   statusLogs          StatusLog[]
-  scans       ScanRequest[]
+  scans               ScanRequest[]
 }
 
 model StatusLog {
@@ -355,7 +359,7 @@ model CashFlow {
   type      String   // "in" or "out"
   currency  String   // "USD" or "ZWG"
   amount    Float
-  source    String   // <-- ADDED THIS
+  source    String
   reason    String
   addedBy   String
 }
@@ -421,11 +425,11 @@ model MealDelivery {
 
 model LinenMovement {
   id          Int      @id @default(autoincrement())
-  type        String   // "sent" (clean out) or "received" (dirty in)
-  itemType    String   // "Bed Sheets", "Towels", "Pillow Cases", "Gowns", "Blankets"
+  type        String
+  itemType    String
   ward        String
   quantity    Int
-  condition   String   @default("good") // "good", "damaged", "lost"
+  condition   String   @default("good")
   notes       String?
   loggedBy    String
   createdAt   DateTime @default(now())
@@ -455,7 +459,7 @@ model SchoolStudent {
   id            Int      @id @default(autoincrement())
   studentNumber String   @unique
   name          String
-  school        String   // "Nursing" or "Midwifery"
+  school        String
   intakeYear    Int
   currentClass  String
   currentWard   String?
@@ -466,7 +470,7 @@ model SchoolStudent {
 
 model ClassSchedule {
   id          Int      @id @default(autoincrement())
-  school      String   // "Nursing" or "Midwifery"
+  school      String
   title       String
   tutor       String
   location    String?
@@ -484,7 +488,7 @@ model PatientFile {
   ward          String
   requestedBy   String
   purpose       String?
-  status        String    @default("out") // "out" or "returned"
+  status        String    @default("out")
   checkedOutAt  DateTime  @default(now())
   checkedOutBy  String
   returnedAt    DateTime?
@@ -498,9 +502,9 @@ model Equipment {
   id            Int      @id @default(autoincrement())
   equipmentId   String   @unique
   name          String
-  category      String   // "Life Support", "Diagnostic", "Surgical", "Lab", "Other"
-  location      String   // "Ward A", "ICU", "Radiology", etc.
-  status        String   @default("operational") // "operational", "maintenance", "out_of_order"
+  category      String
+  location      String
+  status        String   @default("operational")
   lastServiced  DateTime?
   nextService   DateTime?
   notes         String?
@@ -513,11 +517,48 @@ model MaintenanceLog {
   id            Int       @id @default(autoincrement())
   equipmentId   Int
   equipment     Equipment @relation(fields: [equipmentId], references: [id])
-  logType       String    // "routine", "repair", "inspection", "calibration"
+  logType       String
   description   String
   performedBy   String
   cost          Float?
   statusBefore  String?
   statusAfter   String?
   loggedAt      DateTime  @default(now())
+}
+
+model TransportVehicle {
+  id          Int      @id @default(autoincrement())
+  regNumber   String   @unique
+  type        String   
+  status      String   @default("available")
+  driver      String?
+  odometer    Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  trips       TransportTrip[]
+  fuelLogs    FuelLog[]
+}
+
+model TransportTrip {
+  id           Int      @id @default(autoincrement())
+  vehicleId    Int
+  vehicle      TransportVehicle @relation(fields: [vehicleId], references: [id])
+  tripType     String   
+  destination  String
+  patientName  String?
+  dispatchedAt DateTime @default(now())
+  completedAt  DateTime?
+  status       String   @default("en_route")
+  notes        String?
+}
+
+model FuelLog {
+  id            Int      @id @default(autoincrement())
+  vehicleId     Int
+  vehicle       TransportVehicle @relation(fields: [vehicleId], references: [id])
+  liters        Float
+  cost          Float
+  currency      String   @default("USD")
+  odometerAtFill Int
+  loggedBy      String
+  createdAt     DateTime @default(now())
 }

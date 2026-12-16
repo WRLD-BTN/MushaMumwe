@@ -1,0 +1,182 @@
+/* Emerald / gold / red theme, light and dark.
+   Linked with media="(max-width: 768px)" so only phones get it.
+   Remove that media attribute from the <link> to theme the laptop view too. */
+
+/* ---------- palette ---------- */
+html[data-theme="light"] {
+  --m-bg: #d4ecdf;
+  --m-surface: #f3fbf7;
+  --m-surface-2: #deefe5;
+  --m-line: #589876;
+  --m-text: #0d2a1b;
+  --m-muted: #46655a;
+  --m-primary: #047857;
+  --m-primary-hover: #065f46;
+  --m-primary-soft: #cdeedd;
+  --m-gold: #c9a227;
+  --m-gold-text: #7a5c05;
+  --m-gold-soft: #f6ecc4;
+  --m-red: #dc2626;
+  --m-red-soft: #f9d9d9;
+  --m-faint: #6b887a;
+  --m-input: #ffffff;
+  --m-shadow-sm: 0 1px 2px rgba(4, 60, 40, 0.14);
+  --m-shadow: 0 2px 8px rgba(4, 60, 40, 0.14);
+  --m-shadow-lg: 0 10px 30px rgba(4, 60, 40, 0.22);
+}
+
+html[data-theme="dark"] {
+  --m-bg: #06130d;
+  --m-surface: #0c1f16;
+  --m-surface-2: #11291d;
+  --m-line: #1d4a35;
+  --m-text: #e6f4ec;
+  --m-muted: #8db4a0;
+  --m-primary: #10b981;
+  --m-primary-hover: #34d399;
+  --m-primary-soft: rgba(16, 185, 129, 0.16);
+  --m-gold: #e6b93a;
+  --m-gold-text: #f0c654;
+  --m-gold-soft: rgba(230, 185, 58, 0.14);
+  --m-red: #f05252;
+  --m-red-soft: rgba(240, 82, 82, 0.16);
+  --m-faint: #6f9582;
+  --m-input: #08170f;
+  --m-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --m-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  --m-shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.65);
+}
+
+/* ---------- point the existing variables at the palette ---------- */
+html[data-theme] {
+  --primary: var(--m-primary) !important;
+  --primary-hover: var(--m-primary-hover) !important;
+  --primary-light: var(--m-primary-soft) !important;
+  --bg: var(--m-bg) !important;
+  --board-bg: var(--m-bg) !important;
+  --surface: var(--m-surface) !important;
+  --surface-alt: var(--m-surface-2) !important;
+  --text: var(--m-text) !important;
+  --text-muted: var(--m-muted) !important;
+  --border: var(--m-line) !important;
+  --border-soft: var(--m-line) !important;
+  --board-surface: var(--m-surface) !important;
+  --board-surface-2: var(--m-surface-2) !important;
+  --board-line: var(--m-line) !important;
+  --board-text: var(--m-text) !important;
+  --board-muted: var(--m-muted) !important;
+  --status-admitted: var(--m-gold) !important;
+  --status-treatment: var(--m-primary) !important;
+  --status-discharged: var(--m-primary-hover) !important;
+  --text-strong: var(--m-text) !important;
+  --text-faint: var(--m-faint) !important;
+  --input-bg: var(--m-input) !important;
+  --shadow-sm: var(--m-shadow-sm) !important;
+  --shadow: var(--m-shadow) !important;
+  --shadow-lg: var(--m-shadow-lg) !important;
+  --success: var(--m-primary) !important;
+  --success-bg: var(--m-primary-soft) !important;
+  --warning: var(--m-gold-text) !important;
+  --warning-bg: var(--m-gold-soft) !important;
+  --error: var(--m-red) !important;
+  --error-bg: var(--m-red-soft) !important;
+}
+
+html body.live-board {
+  background: var(--m-bg) !important;
+  color: var(--m-text) !important;
+}
+
+/* ---------- top bar ---------- */
+.topbar {
+  background: linear-gradient(135deg, #065f46, #047857) !important;
+  border-bottom: 3px solid var(--m-gold) !important;
+}
+html[data-theme="dark"] .topbar {
+  background: linear-gradient(135deg, #022c22, #064e3b) !important;
+}
+#boardTitle, #clock, #syncText { color: #f3fbf6 !important; }
+.hamburger-btn {
+  color: #f3fbf6 !important;
+  border-color: rgba(243, 251, 246, 0.5) !important;
+}
+
+/* ---------- inline colours baked into the page: blue/orange/green -> emerald/gold ---------- */
+[style*="color: #2563eb"], [style*="color: #16a34a"] { color: var(--m-primary) !important; }
+[style*="color: #ea580c"], [style*="color: #d97706"] { color: var(--m-gold-text) !important; }
+[style*="background: #16a34a"], [style*="background: #2563eb"] { background: var(--m-primary) !important; }
+[style*="background: #d97706"], [style*="background: #ea580c"] { background: var(--m-gold) !important; }
+
+/* ---------- morning brief ---------- */
+.brief-accent-bar { background: linear-gradient(to bottom, var(--m-primary), var(--m-gold)) !important; }
+.brief-stat.critical { color: var(--m-red) !important; background: var(--m-red-soft) !important; }
+.brief-stat.warning  { color: var(--m-gold-text) !important; background: var(--m-gold-soft) !important; }
+.brief-stat.success  { color: var(--m-primary) !important; background: var(--m-primary-soft) !important; }
+
+/* ---------- section titles: coloured accent only ---------- */
+.section-title {
+  color: var(--m-text) !important;
+  background: transparent !important;
+  padding-left: 10px !important;
+  border-left: 4px solid var(--m-primary) !important;
+}
+.section-title.urgent  { border-left-color: var(--m-red) !important; }
+.section-title.warning { border-left-color: var(--m-gold) !important; }
+
+/* ---------- severity dots and rows ---------- */
+.attention-dot.critical, .activity-dot.critical { background: var(--m-red) !important; }
+.attention-dot.warning,  .activity-dot.warning  { background: var(--m-gold) !important; }
+.activity-dot.info { background: var(--m-primary) !important; }
+.breakdown-list-item.critical { border-left-color: var(--m-red) !important; }
+.breakdown-list-item.warning  { border-left-color: var(--m-gold) !important; }
+.breakdown-list-item.success  { border-left-color: var(--m-primary) !important; }
+.department-card.critical { border-left-color: var(--m-red) !important; }
+.department-card.warning  { border-left-color: var(--m-gold) !important; }
+.department-card.healthy  { border-left-color: var(--m-primary) !important; }
+#alertsTile { border-color: var(--m-red) !important; }
+
+/* ---------- glowing red header buttons -> calm gold ---------- */
+.glow-btn {
+  animation: none !important;
+  border: 1.5px solid var(--m-gold) !important;
+  background: var(--m-gold-soft) !important;
+  color: var(--m-gold-text) !important;
+  box-shadow: none !important;
+}
+
+/* ---------- modals ---------- */
+.patient-modal {
+  background: var(--m-surface) !important;
+  color: var(--m-text) !important;
+  border: 1px solid var(--m-line) !important;
+}
+.patient-modal-head { border-bottom: 1px solid var(--m-line) !important; }
+.patient-modal-footer { color: var(--m-muted) !important; border-top: 1px solid var(--m-line) !important; }
+.patient-modal-close { color: var(--m-text) !important; }
+
+/* ---------- light theme: lift widgets off the tinted background ---------- */
+html[data-theme="light"] .widget-stat,
+html[data-theme="light"] .stat,
+html[data-theme="light"] .clickable-card,
+html[data-theme="light"] .morning-brief-card,
+html[data-theme="light"] .department-card,
+html[data-theme="light"] .category-card,
+html[data-theme="light"] div[style*="padding: 20px 22px"] {
+  box-shadow: 0 1px 0 rgba(4, 120, 87, 0.12), 0 2px 8px rgba(4, 60, 40, 0.12);
+}
+
+/* ---------- portals: tables and status badges ---------- */
+table.data-table thead th { border-bottom: 2px solid var(--m-gold) !important; }
+
+.badge-pending, .badge-awaiting_quotation {
+  background: var(--m-gold-soft) !important;
+  color: var(--m-gold-text) !important;
+}
+.badge-approved, .badge-received, .badge-ordered {
+  background: var(--m-primary-soft) !important;
+  color: var(--m-primary) !important;
+}
+.badge-rejected {
+  background: var(--m-red-soft) !important;
+  color: var(--m-red) !important;
+}

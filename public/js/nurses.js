@@ -229,13 +229,13 @@ window.selectPatientRow = function(id, rowEl) {
   });
 
   if (rowEl) {
-    rowEl.style.background = '#4f46e5';
+    rowEl.style.background = 'var(--primary)';
     rowEl.style.color = '#ffffff';
     rowEl.querySelectorAll('td, strong').forEach(cell => cell.style.color = '#ffffff');
     const btn = rowEl.querySelector('.pill-btn');
     if (btn) {
       btn.style.background = '#ffffff';
-      btn.style.color = '#4f46e5';
+      btn.style.color = 'var(--primary)';
     }
   }
 };

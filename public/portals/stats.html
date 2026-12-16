@@ -1,0 +1,94 @@
+<div class="portal active" data-dept="Statistics" style="max-width: 1200px; margin: 0 auto;">
+  
+  <!-- HEADER & DATE FILTERS -->
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 24px; flex-wrap:wrap; gap:16px;">
+    <div>
+      <h2 style="font-size: 28px; font-weight: 800; color: var(--text-strong);">Hospital Analytics</h2>
+      <p class="muted">Real-time data visualization for executive decision-making.</p>
+    </div>
+    
+    <div style="display:flex; gap:8px; align-items:center; background: var(--surface); padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border);">
+      <input type="date" id="statsFrom" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text);">
+      <span style="color: var(--text-muted);">to</span>
+      <input type="date" id="statsTo" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text);">
+      <button class="primary-btn" onclick="init_stats()" style="padding: 8px 16px;">Apply</button>
+      <button class="ghost-btn" onclick="printChartsReport()" style="padding: 8px 16px;">🖨️ Export</button>
+    </div>
+  </div>
+
+  <!-- KPI STRIP (Populated dynamically) -->
+  <div id="kpiStrip" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
+    <!-- Injected via JS -->
+  </div>
+
+  <!-- TABS (Hidden dynamically based on RBAC) -->
+  <div class="dept-tabs" style="margin-bottom: 24px;" id="statsTabs">
+    <button class="dept-tab active" id="tab-btn-clinical" onclick="switchStatsTab(this, 'tab-clinical')">Clinical</button>
+    <button class="dept-tab" id="tab-btn-operations" onclick="switchStatsTab(this, 'tab-operations')">Operations</button>
+    <button class="dept-tab" id="tab-btn-finance" onclick="switchStatsTab(this, 'tab-finance')">Finance & Risk</button>
+  </div>
+
+  <!-- TAB 1: CLINICAL -->
+  <div id="tab-clinical" class="proc-tab-panel active" style="display: block;">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px;">
+      <div class="card" style="padding: 20px;">
+        <h3>Patient Status Distribution (All Time)</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartPatients"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>Active Staff by Department</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartStaff"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px; grid-column: 1 / -1;">
+        <h3>Admission vs Discharge Flow</h3>
+        <div style="position: relative; height: 320px;"><canvas id="chartFlow"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>Ward Occupancy vs Capacity</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartWards"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: OPERATIONS -->
+  <div id="tab-operations" class="proc-tab-panel" style="display: none;">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px;">
+      <div class="card" style="padding: 20px;">
+        <h3>Linen Condition Breakdown</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartLaundry"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>Fleet Status</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartFleet"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--surface-alt); border-left: 4px solid var(--primary);">
+        <div style="text-align: center;">
+          <h3 style="font-size: 16px; margin-bottom: 8px;">Total Meals Delivered</h3>
+          <div style="font-size: 48px; font-weight: 900; color: var(--primary);" id="mealsCount">-</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: FINANCE & RISK -->
+  <div id="tab-finance" class="proc-tab-panel" style="display: none;">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px;">
+      <div class="card" style="padding: 20px;">
+        <h3>USD Cash Flow</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartFinanceUSD"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>ZWG Cash Flow</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartFinanceZWG"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>Open Security Incidents</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartSecurity"></canvas></div>
+      </div>
+      <div class="card" style="padding: 20px;">
+        <h3>System Audit Activity</h3>
+        <div style="position: relative; height: 300px;"><canvas id="chartAudit"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>

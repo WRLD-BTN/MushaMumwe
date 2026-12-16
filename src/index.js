@@ -4,12 +4,30 @@ const socketIo = require('socket.io');
 const dotenv = require('dotenv');
 const os = require('os');
 const path = require('path');
+const jwt = require('jsonwebtoken'); // Added for Socket Auth
 
 dotenv.config();
 
 const app = express();
 const server = http.createServer(app);
 const io = socketIo(server, { cors: { origin: '*' } });
+
+// ============================================================
+// SOCKET.IO AUTHENTICATION
+// ============================================================
+io.use((socket, next) => {
+  const token = socket.handshake.auth?.token;
+  if (!token) {
+    return next(new Error("Authentication error: No token provided"));
+  }
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    socket.user = decoded; // Attach user to the socket
+    next();
+  } catch (err) {
+    next(new Error("Authentication error: Invalid token"));
+  }
+});
 
 app.use(express.json());
 
@@ -32,15 +50,20 @@ const staticOptions = {
   }
 };
 
-app.use("/uploads", (req, res) => res.status(403).end());
+// Refuse direct static access to anything under /uploads.
+app.use('/uploads', (req, res) => res.status(403).end());
 app.use(express.static('public', staticOptions));
 
 const { auditMiddleware, auditReadMiddleware } = require('./auditMiddleware');
 app.use('/api', auditMiddleware());
-// DUPLICATE — see error.log 2026-11-20: doubled every GET into 2 audit rows, stormed SQLite
-// app.use('/api', auditReadMiddleware());
+// app.use('/api', auditReadMiddleware()); // Disabled to prevent SQLite storm
 
-const CLEAN_ROUTES = ['/dashboard', '/login', '/nurses', '/medical', '/it', '/procurement', '/stores', '/hr', '/admin', '/accounts', '/security', '/radiography', '/catering', '/laundry', '/mortuary', '/son', '/som', '/healthinfo', '/biomedical'];
+const CLEAN_ROUTES = [
+  '/dashboard', '/login', '/nurses', '/medical', '/it', '/procurement', 
+  '/stores', '/hr', '/admin', '/accounts', '/security', '/radiography', 
+  '/catering', '/laundry', '/mortuary', '/son', '/som', '/healthinfo', 
+  '/biomedical', '/transport', '/stats'
+];
 
 CLEAN_ROUTES.forEach(route => {
   app.get(route, (req, res) => {
@@ -76,6 +99,8 @@ const schoolsRoutes       = require('./routes/schools');
 const healthInfoRoutes    = require('./routes/healthinfo');
 const biomedicalRoutes    = require('./routes/biomedical');
 const dashboardRoutes     = require('./routes/dashboard');
+const statsRoutes         = require('./routes/stats');
+const transportRoutes     = require('./routes/transport');
 
 app.use('/api/auth',           authRoutes);
 app.use('/api/patients',       patientRoutes);
@@ -91,13 +116,16 @@ app.use('/api/audit',          auditRoutes);
 app.use('/api/accounts',       accountRoutes);
 app.use('/api/security',       securityRoutes);
 app.use('/api/radiography',    radiographyRoutes);
-app.use('/api/catering',      cateringRoutes);
-app.use('/api/laundry',       laundryRoutes);
-app.use('/api/mortuary',      mortuaryRoutes);
-app.use('/api/schools',       schoolsRoutes);
-app.use('/api/healthinfo',    healthInfoRoutes);
-app.use('/api/biomedical',    biomedicalRoutes);
-app.use('/api/dashboard',     dashboardRoutes);
+app.use('/api/catering',       cateringRoutes);
+app.use('/api/laundry',        laundryRoutes);
+app.use('/api/mortuary',       mortuaryRoutes);
+app.use('/api/schools',        schoolsRoutes);
+app.use('/api/healthinfo',     healthInfoRoutes);
+app.use('/api/biomedical',     biomedicalRoutes);
+app.use('/api/dashboard',      dashboardRoutes);
+app.use('/api/stats',          statsRoutes);
+app.use('/api/transport',      transportRoutes);
+
 app.locals.io = io;
 app.locals.emit = (event, payload) => io.emit(event, payload);
 
@@ -105,16 +133,20 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
   socket.on('disconnect', () => console.log('Client disconnected:', socket.id));
 });
+
+// Global error handler — must be last.
 app.use((err, req, res, next) => {
-  console.error("[error]", req.method, req.originalUrl, "-", err.message);
+  console.error('[error]', req.method, req.originalUrl, '-', err.message);
   if (res.headersSent) return next(err);
   res.status(err.status || 500).json({
-    error: process.env.NODE_ENV === "production" ? "Internal server error" : err.message,
+    error: process.env.NODE_ENV === 'production'
+      ? 'Internal server error'
+      : err.message,
   });
 });
 
 const PORT = process.env.PORT || 4000;
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log('Sally Mugabe Central Hospital Dashboard running on port ' + PORT);
 });
 
