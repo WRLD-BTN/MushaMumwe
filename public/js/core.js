@@ -606,3 +606,20 @@ function toggleTheme() {
   const saved = localStorage.getItem('mushamumwe_theme') || 'light';
   applyTheme(saved);
 })();
+
+let _idleTimer;
+function _resetIdleTimer() {
+  clearTimeout(_idleTimer);
+  if (!localStorage.getItem('token')) return;
+  _idleTimer = setTimeout(() => {
+    if (localStorage.getItem('token')) {
+      localStorage.removeItem('token');
+      alert('Session expired due to inactivity. Please log in again.');
+      window.location.href = '/login';
+    }
+  }, 30 * 60 * 1000);
+}
+['mousemove', 'keydown', 'click', 'scroll', 'touchstart'].forEach(evt =>
+  document.addEventListener(evt, _resetIdleTimer, { passive: true })
+);
+_resetIdleTimer();

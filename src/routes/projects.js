@@ -92,7 +92,7 @@ router.get('/summary', requireAuth, async (req, res) => {
 // Public summary for Live Board widget. No auth.
 // byStatus is global. recent returns 10 most recently updated with obstacle reasons.
 // blocked returns all pending projects with their obstacle reasons.
-router.get('/summary-public', async (req, res) => {
+router.get('/summary-public', requireAuth, async (req, res) => {
   try {
     let from, to;
     if (req.query.from) {
@@ -159,7 +159,7 @@ router.get('/summary-public', async (req, res) => {
 
 // Detail list for a single project status. Public. PII stripped.
 // Includes obstacleReason and projectHead. No date filter.
-router.get('/detail-public', async (req, res) => {
+router.get('/detail-public', requireAuth, async (req, res) => {
   try {
     const { category } = req.query;
 

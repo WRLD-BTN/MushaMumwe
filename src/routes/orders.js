@@ -331,7 +331,7 @@ router.get('/summary', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/summary-public', async (req, res) => {
+router.get('/summary-public', requireAuth, async (req, res) => {
   try {
     const { from, to } = parseRange(req.query);
 
@@ -361,7 +361,7 @@ router.get('/summary-public', async (req, res) => {
   }
 });
 
-router.get('/detail-public', async (req, res) => {
+router.get('/detail-public', requireAuth, async (req, res) => {
   try {
     const { category } = req.query;
     const { from, to } = parseRange(req.query);

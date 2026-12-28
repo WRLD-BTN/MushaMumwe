@@ -381,7 +381,7 @@ router.get('/headcount', requireAuth, requireHRorIT, async (req, res) => {
   }
 });
 
-router.get('/headcount-public', async (req, res) => {
+router.get('/headcount-public', requireAuth, async (req, res) => {
   try {
     const departments = await prisma.employee.groupBy({
       by: ['department'],
@@ -421,7 +421,7 @@ router.get('/headcount-public', async (req, res) => {
 });
 
 // Public summary for Live Board widget.
-router.get('/summary-public', async (req, res) => {
+router.get('/summary-public', requireAuth, async (req, res) => {
   try {
     let from, to;
     if (req.query.from) {
@@ -481,7 +481,7 @@ router.get('/summary-public', async (req, res) => {
 });
 
 // Detail list for establishment widgets. Public. PII stripped.
-router.get('/detail-public', async (req, res) => {
+router.get('/detail-public', requireAuth, async (req, res) => {
   try {
     const { category } = req.query;
 

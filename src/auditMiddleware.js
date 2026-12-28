@@ -125,7 +125,7 @@ async function writeAuditRow(req, fields) {
   const dev = deviceTag(req);
   const requestId = req.id || req.headers['x-request-id'] || null;
   const method = req.method || null;
-  const path = req.originalUrl || req.url || null;
+  const _rawPath = req.originalUrl || req.url || ''; const path = _rawPath.split('?')[0] || null;
 
   // httpStatus / success / durationMs are filled by the wrapper below
   // after the response finishes; writeAuditRow itself is called from there.
@@ -211,7 +211,7 @@ function makeMiddleware(forceAction) {
       if (!req._auditDone) {
         req._auditDone = true;
         try {
-          const url = req.originalUrl || req.url || '';
+          const url = (req.originalUrl || req.url || '').split('?')[0];
           const method = (req.method || '').toUpperCase();
           const isWrite = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
           const entity = inferEntity(url);

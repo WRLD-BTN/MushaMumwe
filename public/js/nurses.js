@@ -24,7 +24,7 @@ async function checkFollowups() {
   try {
     const now = new Date();
     const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-    const res = await fetch('/api/patients/today-summary?from=' + today + '&to=' + today);
+    const res = await fetch('/api/patients/today-summary?from=' + today + '&to=' + today, { headers: { Authorization: 'Bearer ' + token() } });
     if (!res.ok) return;
     const data = await res.json();
     const count = data.followUpsDueToday || 0;

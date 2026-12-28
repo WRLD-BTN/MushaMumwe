@@ -78,7 +78,7 @@ async function generateCaseNumber() {
 }
 
 // Public summary for Live Board widget.
-router.get('/summary-public', async (req, res) => {
+router.get('/summary-public', requireAuth, async (req, res) => {
   try {
     let from, to;
     if (req.query.from) {
@@ -149,7 +149,7 @@ router.get('/summary-public', async (req, res) => {
 });
 
 // Detail list for a single case status. Public. PII stripped.
-router.get('/detail-public', async (req, res) => {
+router.get('/detail-public', requireAuth, async (req, res) => {
   try {
     const { category } = req.query;
 

@@ -1,6 +1,6 @@
 const express = require('express');
 const prisma = require('../prismaClient');
-const { requireAuth } = require('../auth');
+const { requireAuth, requireDepartment } = require('../auth');
 
 const router = express.Router();
 
@@ -333,7 +333,7 @@ router.get('/clinical-outcomes', async (req, res) => {
 // ============================================================
 // DEATHS BREAKDOWN
 // ============================================================
-router.get('/deaths-breakdown', async (req, res) => {
+router.get('/deaths-breakdown', requireDepartment(['nurses', 'medical', 'health information', 'it', 'superadmin']), async (req, res) => {
   try {
     const period = req.query.period || 'week';
     const { from, to, prevFrom, prevTo } = getDateRange(period);
@@ -590,7 +590,7 @@ router.get('/activity', async (req, res) => {
 // ============================================================
 // FINANCE
 // ============================================================
-router.get('/finance', requireStaff, async (req, res) => {
+router.get('/finance', requireStaff, requireDepartment(['accounts', 'it', 'superadmin']), async (req, res) => {
   try {
     const period = req.query.period || 'today';
     const { from, to } = getDateRange(period);
@@ -645,9 +645,36 @@ const PERIOD_LABELS = {
   all: 'All Time',
 };
 
+
+const BREAKDOWN_ROLES = {
+  'cashflow-list': ['accounts', 'it', 'superadmin'],
+  'cashflow-by-currency': ['accounts', 'it', 'superadmin'],
+  'movements-list': ['hr', 'it', 'superadmin'],
+  'headcount-by-dept': ['hr', 'it', 'superadmin'],
+  'departments-without-targets': ['hr', 'it', 'superadmin'],
+  'disciplinary-list': ['hr', 'it', 'superadmin'],
+  'employees-list': ['hr', 'it', 'superadmin'],
+  'inventory-list': ['stores', 'procurement', 'accounts', 'it', 'superadmin'],
+  'inventory-by-category': ['stores', 'procurement', 'accounts', 'it', 'superadmin'],
+  'users-by-department': ['it', 'superadmin'],
+  'audit-by-action': ['superadmin'],
+  'audit-recent': ['superadmin'],
+  'admitted-list': ['nurses', 'medical', 'health information', 'it', 'superadmin'],
+  'discharged-list': ['nurses', 'medical', 'health information', 'it', 'superadmin'],
+};
+function checkBreakdownAccess(req, res, type) {
+  const allowed = BREAKDOWN_ROLES[type];
+  if (!allowed) return true;
+  const dept = String((req.user && req.user.department) || '').toLowerCase();
+  if (dept === 'superadmin' || allowed.includes(dept)) return true;
+  res.status(403).json({ error: 'Not authorized for this breakdown' });
+  return false;
+}
+
 router.get('/breakdown', async (req, res) => {
   try {
     const type = req.query.type;
+    if (!checkBreakdownAccess(req, res, type)) return;
     const period = req.query.period || 'today';
     const { from, to } = getDateRange(period);
     const staff = !!req.user;

@@ -8,11 +8,27 @@ const { audit, auditLogin } = require('../audit');
 
 const router = express.Router();
 
+const _loginAttempts = new Map();
+function _checkRateLimit(key, maxAttempts = 10, windowMs = 15 * 60 * 1000) {
+  const now = Date.now();
+  const entry = _loginAttempts.get(key) || { count: 0, resetAt: now + windowMs };
+  if (now > entry.resetAt) { entry.count = 0; entry.resetAt = now + windowMs; }
+  entry.count++;
+  _loginAttempts.set(key, entry);
+  if (_loginAttempts.size > 1000) {
+    for (const [k, v] of _loginAttempts) if (Date.now() > v.resetAt) _loginAttempts.delete(k);
+  }
+  return entry.count > maxAttempts;
+}
+
+
 // ============================================================
 // LOGIN
 // ============================================================
 router.post('/login', async (req, res) => {
   const { username, password, department } = req.body;
+  const _rlKey = (req.ip || 'unknown') + ':' + (username || 'anon');
+  if (_checkRateLimit(_rlKey)) return res.status(429).json({ error: 'Too many login attempts. Try again in 15 minutes.' });
 
   if (!username || !password) {
     return res.status(400).json({ error: 'Username and password required' });

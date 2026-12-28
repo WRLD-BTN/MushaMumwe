@@ -79,7 +79,7 @@ router.get('/', requireAuth, requirePatientRead, async (req, res) => {
   }
 });
 
-router.get('/board', async (req, res) => {
+router.get('/board', requireAuth, async (req, res) => {
   try {
     const patients = await prisma.patient.findMany({
       select: {
@@ -94,7 +94,7 @@ router.get('/board', async (req, res) => {
   }
 });
 
-router.get('/summary', async (req, res) => {
+router.get('/summary', requireAuth, async (req, res) => {
   try {
     const statuses = ['admitted', 'treatment', 'discharged', 'deceased'];
     const counts = {};
@@ -113,7 +113,7 @@ router.get('/summary', async (req, res) => {
 });
 
 // Today summary for Live Board widget. Public.
-router.get('/today-summary', async (req, res) => {
+router.get('/today-summary', requireAuth, async (req, res) => {
   try {
     const { from, to } = parseRange(req.query);
 
@@ -147,7 +147,7 @@ router.get('/today-summary', async (req, res) => {
 });
 
 // Detail list for a single status. Public. PII stripped.
-router.get('/detail-public', async (req, res) => {
+router.get('/detail-public', requireAuth, async (req, res) => {
   try {
     const { category } = req.query;
     const { from, to } = parseRange(req.query);

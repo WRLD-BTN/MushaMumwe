@@ -43,7 +43,7 @@ router.get('/', requireAuth, async (req, res) => {
 // ============================================================
 // PUBLIC SUMMARY - for the Live Board
 // ============================================================
-router.get('/summary', async (req, res) => {
+router.get('/summary', requireAuth, async (req, res) => {
   try {
     const counts = await prisma.employee.groupBy({ by: ['status'], _count: true });
     const summary = {
