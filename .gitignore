@@ -49,3 +49,8 @@ prisma/*.db-shm
 
 # Local verification scripts (dev-only, not part of the app)
 verify-audit-safe.sh
+
+*.bak
+*.bak2
+*.bak.*
+public/emerald-migrate.sh
